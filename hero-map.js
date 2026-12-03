@@ -164,7 +164,7 @@
           visibleRight: view.x + visibleRight * view.scale,
           y: view.y + mapY * view.scale,
           phase: ((startX - left) * view.scale + 4) % length,
-          speed: 20 + index % 4 * 3.5,
+          speed: (20 + index % 4 * 3.5) * 0.9,
         };
       });
     }
