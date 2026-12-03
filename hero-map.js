@@ -107,11 +107,13 @@
       const baseRowCount = Math.max(7, Math.min(10, Math.round(height / 18)));
       const count = baseRowCount + 1;
       const rowHeight = height / count;
-      const fontSize = Math.min(height / baseRowCount, 21) * 0.8649;
+      const cityFontSize = Math.min(height / baseRowCount, 21) * 0.813;
+      const villageFontSize = Math.min(9.5, view.scale * 23);
       const places = settlementsByRegion[region.id];
       const groups = Array.from({ length: count }, () => []);
-      places.forEach(({ name, size }, index) => {
-        const font = `900 ${fontSize * size}px "Arial Black", Arial, sans-serif`;
+      places.forEach(({ name, size, isVillage }, index) => {
+        const fontSize = isVillage ? villageFontSize : cityFontSize * size;
+        const font = `900 ${fontSize}px "Arial Black", Arial, sans-serif`;
         ctx.font = font;
         groups[index % count].push({ name, font, width: ctx.measureText(name).width * fontWidth });
       });

@@ -23,7 +23,7 @@ const settlementsByRegion = Object.fromEntries(Object.entries(cityNames).map(([i
   endings.forEach((_, offset) => {
     villageStems[id].forEach((stem, index) => {
       const ending = endings[(offset + index * 3) % endings.length];
-      places.push({ name: stem + ending, size: 0.61 });
+      places.push({ name: stem + ending, isVillage: true });
     });
   });
   return [id, places];
