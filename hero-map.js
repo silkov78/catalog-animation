@@ -2,6 +2,8 @@
   const mapWidth = 1000;
   const mapHeight = 871;
   const fontWidth = 1.12;
+  const hoverZoom = 0.10;
+  const hoverDuration = 320;
   const canHover = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
   const regions = Object.entries(belarusGeometry.regions).map(([id, outline]) => ({ id, path: new Path2D(outline) }));
   const countryPath = new Path2D();
@@ -46,9 +48,9 @@
 
     let view;
     let activeRegion;
-    let rows = [];
-    let animationFrame = 0;
-    let startedAt = 0;
+    let animationFrame;
+    let lastFrameTime;
+    const movingRegions = new Map();
 
     function showMapLayer() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -60,10 +62,31 @@
       context.setTransform(scale * ratio, 0, 0, scale * ratio, x * ratio, y * ratio);
     }
 
+    function zoomFor(progress) {
+      return 1 + hoverZoom * smoothProgress(progress);
+    }
+
+    function smoothProgress(progress) {
+      return progress * progress * (3 - 2 * progress);
+    }
+
     function styleBoundary(context) {
       context.strokeStyle = '#7ccd8e';
       context.lineWidth = 1.25 / view.scale;
       context.lineJoin = 'round';
+    }
+
+    function drawMapDetails(context, path) {
+      context.fillStyle = 'rgba(124, 205, 142, 0.06)';
+      context.fill(path);
+      if (details.complete && details.naturalWidth) {
+        context.save();
+        context.clip(path);
+        const height = mapHeight * 0.9;
+        const width = height * details.naturalWidth / details.naturalHeight;
+        context.drawImage(details, (mapWidth - width) / 2 - 56, (mapHeight - height) / 2, width, height);
+        context.restore();
+      }
     }
 
     function refreshMapLayer() {
@@ -71,31 +94,11 @@
       mapCtx.clearRect(0, 0, mapLayer.width, mapLayer.height);
       mapCtx.save();
       transformMap(mapCtx);
-
-      mapCtx.fillStyle = 'rgba(124, 205, 142, 0.06)';
-      mapCtx.fill(countryPath);
-      if (details.complete && details.naturalWidth) {
-        mapCtx.save();
-        mapCtx.clip(countryPath);
-        const height = mapHeight * 0.9;
-        const width = height * details.naturalWidth / details.naturalHeight;
-        mapCtx.drawImage(details, (mapWidth - width) / 2 - 56, (mapHeight - height) / 2, width, height);
-        mapCtx.restore();
-      }
-
-      if (activeRegion) {
-        mapCtx.globalCompositeOperation = 'destination-out';
-        mapCtx.fillStyle = '#000';
-        mapCtx.fill(activeRegion.path);
-        mapCtx.globalCompositeOperation = 'source-over';
-      }
-
+      drawMapDetails(mapCtx, countryPath);
       styleBoundary(mapCtx);
-      for (const region of regions) {
-        if (region !== activeRegion) mapCtx.stroke(region.path);
-      }
+      for (const { path } of regions) mapCtx.stroke(path);
       mapCtx.restore();
-      if (!activeRegion) showMapLayer();
+      if (!movingRegions.size) showMapLayer();
     }
 
     function buildRows(region) {
@@ -150,17 +153,14 @@
       });
     }
 
-    function drawNames(time) {
-      if (!activeRegion || !view) return;
-      showMapLayer();
+    function drawNames(path, rows, seconds, opacity) {
       ctx.save();
-      transformMap(ctx);
-      ctx.clip(activeRegion.path);
-      ctx.setTransform(view.ratio * fontWidth, 0, 0, view.ratio, 0, 0);
+      ctx.clip(path);
+      const { x, y, scale } = view;
+      ctx.transform(fontWidth / scale, 0, 0, 1 / scale, -x / scale, -y / scale);
       ctx.fillStyle = '#0c8955';
       ctx.textBaseline = 'middle';
 
-      const seconds = (time - startedAt) / 1000;
       for (const row of rows) {
         const shift = (row.phase + row.speed * seconds) % row.length;
         for (let start = row.left + shift - row.length; start < row.right; start += row.length) {
@@ -168,7 +168,7 @@
             const labelX = start + x;
             if (labelX + width < row.left || labelX > row.right) continue;
             const visibleWidth = Math.min(row.visibleRight, labelX + width) - Math.max(row.visibleLeft, labelX);
-            ctx.globalAlpha = Math.max(0, Math.min(1, visibleWidth / Math.min(width, 24)));
+            ctx.globalAlpha = opacity * Math.max(0, Math.min(1, visibleWidth / Math.min(width, 24)));
             ctx.font = font;
             ctx.fillText(name, labelX / fontWidth, row.y);
           }
@@ -176,34 +176,105 @@
       }
 
       ctx.restore();
+    }
+
+    function drawMovingRegion(region, movement, time) {
+      const { centerX, centerY, progress, rows, startedAt } = movement;
+      const zoom = zoomFor(progress);
+      const opacity = smoothProgress(progress);
+      const { path } = region;
+
       ctx.save();
       transformMap(ctx);
+      ctx.translate(centerX, centerY);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-centerX, -centerY);
+
+      // Reveal the grid through the moving outline while covering neighboring details below it.
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000';
+      ctx.fill(path);
+      ctx.globalCompositeOperation = 'source-over';
+      if (opacity < 1) {
+        ctx.globalAlpha = 1 - opacity;
+        drawMapDetails(ctx, path);
+        ctx.globalAlpha = 1;
+      }
+
+      drawNames(path, rows, (time - startedAt) / 1000, opacity);
       styleBoundary(ctx);
-      ctx.stroke(activeRegion.path);
+      ctx.stroke(path);
       ctx.restore();
-      animationFrame = requestAnimationFrame(drawNames);
+    }
+
+    function animate(time) {
+      animationFrame = undefined;
+      if (!view) return;
+
+      const delta = Math.min(time - (lastFrameTime ?? time), 50) / hoverDuration;
+      lastFrameTime = time;
+      for (const [region, movement] of movingRegions) {
+        const hovered = region === activeRegion;
+        movement.progress = hovered ? Math.min(1, movement.progress + delta) : Math.max(0, movement.progress - delta);
+        if (!hovered && movement.progress === 0) movingRegions.delete(region);
+      }
+
+      showMapLayer();
+      if (!movingRegions.size) {
+        lastFrameTime = undefined;
+        return;
+      }
+
+      // Remove the flat outlines before painting the transitioning regions in front of the map.
+      ctx.save();
+      transformMap(ctx);
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000';
+      styleBoundary(ctx);
+      for (const { path } of movingRegions.keys()) {
+        ctx.fill(path);
+        ctx.stroke(path);
+      }
+      ctx.restore();
+
+      for (const [region, movement] of movingRegions) {
+        if (region !== activeRegion) drawMovingRegion(region, movement, time);
+      }
+      if (activeRegion) drawMovingRegion(activeRegion, movingRegions.get(activeRegion), time);
+      animationFrame = requestAnimationFrame(animate);
     }
 
     function activate(region) {
       if (region === activeRegion) return;
-      cancelAnimationFrame(animationFrame);
       activeRegion = region;
-      refreshMapLayer();
-      if (!region) {
+      if (region) {
+        canvas.dataset.region = region.id;
+        if (!movingRegions.has(region)) {
+          const { left, right, top, bottom } = region.bounds;
+          movingRegions.set(region, {
+            centerX: (left + right) / 2,
+            centerY: (top + bottom) / 2,
+            progress: 0,
+            rows: buildRows(region),
+            startedAt: performance.now(),
+          });
+        }
+      } else {
         delete canvas.dataset.region;
-        return;
       }
 
-      canvas.dataset.region = region.id;
-      rows = buildRows(region);
-      startedAt = performance.now();
-      drawNames(startedAt);
+      animationFrame ??= requestAnimationFrame(animate);
     }
 
     function resize() {
       const { width, height } = canvas.getBoundingClientRect();
       if (!width || !height) {
-        activate(undefined);
+        cancelAnimationFrame(animationFrame);
+        animationFrame = undefined;
+        lastFrameTime = undefined;
+        activeRegion = undefined;
+        movingRegions.clear();
+        delete canvas.dataset.region;
         view = undefined;
         return;
       }
@@ -214,7 +285,7 @@
       view = { ratio, scale, x: (width - mapWidth * scale) / 2, y: (height - mapHeight * scale) / 2 };
       canvas.width = mapLayer.width = Math.round(width * ratio);
       canvas.height = mapLayer.height = Math.round(height * ratio);
-      if (activeRegion) rows = buildRows(activeRegion);
+      for (const [region, movement] of movingRegions) movement.rows = buildRows(region);
       refreshMapLayer();
     }
 
@@ -223,10 +294,21 @@
       const rect = canvas.getBoundingClientRect();
       const x = (event.clientX - rect.left - view.x) / view.scale;
       const y = (event.clientY - rect.top - view.y) / view.scale;
+      if (activeRegion) {
+        const { progress, centerX, centerY } = movingRegions.get(activeRegion);
+        const zoom = zoomFor(progress);
+        const resizedX = centerX + (x - centerX) / zoom;
+        const resizedY = centerY + (y - centerY) / zoom;
+        if (ctx.isPointInPath(activeRegion.path, resizedX, resizedY)) return;
+      }
       activate(regions.find(({ path }) => ctx.isPointInPath(path, x, y)));
     });
     canvas.addEventListener('pointerleave', () => activate(undefined));
-    canHover.addEventListener('change', () => activate(undefined));
+    canHover.addEventListener('change', () => {
+      activate(undefined);
+      movingRegions.clear();
+      if (view) showMapLayer();
+    });
     details.addEventListener('load', refreshMapLayer);
     new ResizeObserver(resize).observe(canvas);
   }
