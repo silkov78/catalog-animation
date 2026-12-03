@@ -4,6 +4,7 @@
   const fontWidth = 1.12;
   const hoverZoom = 0.10;
   const hoverDuration = 320;
+  const variant = document.body.dataset.mapVariant;
   const canHover = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
   const regions = Object.entries(belarusGeometry.regions).map(([id, outline]) => ({ id, path: new Path2D(outline) }));
   const countryPath = new Path2D();
@@ -101,14 +102,14 @@
       if (!movingRegions.size) showMapLayer();
     }
 
-    function buildRows(region) {
+    function buildRows(region, layer) {
       const { left, right, top, bottom } = region.bounds;
       const height = (bottom - top) * view.scale;
       const baseRowCount = Math.max(7, Math.min(10, Math.round(height / 18)));
       const baseRowHeight = height / (baseRowCount + 1);
       const cityFontSize = Math.min(height / baseRowCount, 21) * 0.813;
       const villageFontSize = Math.min(9.5, view.scale * 23) * 1.056;
-      const places = settlementsByRegion[region.id];
+      const places = settlementsByRegion[region.id].filter(place => !layer || Boolean(place.isVillage) === (layer === 'villages'));
       let ascent = 0;
       let descent = 0;
       ctx.save();
@@ -126,14 +127,22 @@
 
       const inkHeight = ascent + descent;
       const gap = Math.max(0, baseRowHeight - inkHeight);
-      const rowSpacing = baseRowHeight - gap * (1 - 0.75 ** 3);
-      const count = Math.max(baseRowCount + 1, 1 + Math.floor((height - inkHeight) / rowSpacing));
+      let rowSpacing = baseRowHeight - gap * (1 - 0.75 ** 3);
+      let count = Math.max(baseRowCount + 1, 1 + Math.floor((height - inkHeight) / rowSpacing));
+      if (variant === 'poster') {
+        count = Math.max(12, Math.min(17, Math.round(height / Math.max(10, inkHeight + 1))));
+        rowSpacing = height / count;
+      }
+      if (layer === 'cities') {
+        count = 4;
+        rowSpacing = height / 5;
+      }
       const firstRowY = top + (height - (count - 1) * rowSpacing) / (2 * view.scale);
       const groups = Array.from({ length: count }, () => []);
       measuredPlaces.forEach((place, index) => groups[index % count].push(place));
 
       const staggeredGroups = groups.map((group, index) => {
-        const shift = index % 2 * (1 + Math.floor(index / 2) % 3);
+        const shift = index % 2 * (1 + Math.floor(index / 2) % 3) % group.length;
         const split = group.length - shift;
         return [...group.slice(split), ...group.slice(0, split)];
       });
@@ -149,7 +158,7 @@
         const track = Array.from({ length: count }, (_, pass) => staggeredGroups[(index + count - pass) % count]).flat();
         const labels = track.map((place) => {
           const label = { ...place, x: length };
-          length += place.width + baseRowHeight * 0.52;
+          length += place.width + baseRowHeight * (variant === 'poster' ? 0.3 : 0.52);
           return label;
         });
 
@@ -169,13 +178,26 @@
       });
     }
 
-    function drawNames(path, rows, seconds, opacity) {
-      ctx.save();
-      ctx.clip(path);
+    function prepareMovement(region, movement) {
+      if (variant === 'atlas') {
+        movement.rows = buildRows(region, 'villages');
+        movement.cityRows = buildRows(region, 'cities');
+      } else {
+        movement.rows = buildRows(region);
+      }
+    }
+
+    function transformText() {
       const { x, y, scale } = view;
       ctx.transform(fontWidth / scale, 0, 0, 1 / scale, -x / scale, -y / scale);
-      ctx.fillStyle = '#0c8955';
       ctx.textBaseline = 'middle';
+    }
+
+    function drawNames(path, rows, seconds, opacity, { fill = '#0c8955', focus } = {}) {
+      ctx.save();
+      ctx.clip(path);
+      transformText();
+      ctx.fillStyle = focus ? makeSpotlight(focus) : fill;
 
       for (const row of rows) {
         const shift = (row.phase + row.speed * seconds) % row.length;
@@ -194,8 +216,32 @@
       ctx.restore();
     }
 
+    function makeSpotlight({ x, y, radius }) {
+      const mask = ctx.createRadialGradient(x, y, radius * 0.18, x, y, radius);
+      mask.addColorStop(0, '#08734a');
+      mask.addColorStop(0.55, '#08734acc');
+      mask.addColorStop(1, '#08734a00');
+      return mask;
+    }
+
+    function drawVariant(path, movement, elapsed, opacity, zoom) {
+      const seconds = elapsed / 1000;
+      if (variant === 'atlas') {
+        drawNames(path, movement.rows, seconds * 1.28, opacity * 0.63, { fill: '#3a9d77' });
+        drawNames(path, movement.cityRows, seconds * 0.65, opacity, { fill: '#104a35' });
+      } else if (variant === 'spotlight') {
+        const { centerX, centerY, pointer } = movement;
+        const x = centerX + (pointer.x - centerX) / zoom;
+        const y = centerY + (pointer.y - centerY) / zoom;
+        const focus = { x: (view.x + x * view.scale) / fontWidth, y: view.y + y * view.scale, radius: 57 / zoom };
+        drawNames(path, movement.rows, seconds, opacity, { focus });
+      } else {
+        drawNames(path, movement.rows, seconds, opacity);
+      }
+    }
+
     function drawMovingRegion(region, movement, time) {
-      const { centerX, centerY, progress, rows, startedAt } = movement;
+      const { centerX, centerY, progress, startedAt } = movement;
       const zoom = zoomFor(progress);
       const opacity = smoothProgress(progress);
       const { path } = region;
@@ -211,13 +257,25 @@
       ctx.fillStyle = '#000';
       ctx.fill(path);
       ctx.globalCompositeOperation = 'source-over';
-      if (opacity < 1) {
-        ctx.globalAlpha = 1 - opacity;
+      if (variant === 'atlas') {
+        ctx.save();
+        ctx.shadowColor = `rgb(24 79 56 / ${opacity * 0.26})`;
+        ctx.shadowBlur = 18 * view.ratio;
+        ctx.shadowOffsetY = 4 * view.ratio;
+        ctx.fillStyle = `rgb(236 250 242 / ${opacity * 0.86})`;
+        ctx.fill(path);
+        ctx.restore();
+      }
+
+      const detailOpacity = variant === 'spotlight' ? 0.38 : 0;
+      const geography = 1 - opacity * (1 - detailOpacity);
+      if (geography > 0) {
+        ctx.globalAlpha = geography;
         drawMapDetails(ctx, path);
         ctx.globalAlpha = 1;
       }
 
-      drawNames(path, rows, (time - startedAt) / 1000, opacity);
+      drawVariant(path, movement, time - startedAt, opacity, zoom);
       styleBoundary(ctx);
       ctx.stroke(path);
       ctx.restore();
@@ -260,20 +318,27 @@
       animationFrame = requestAnimationFrame(animate);
     }
 
-    function activate(region) {
-      if (region === activeRegion) return;
+    function activate(region, pointer) {
+      if (region === activeRegion) {
+        if (region) movingRegions.get(region).pointer = pointer;
+        return;
+      }
       activeRegion = region;
       if (region) {
         canvas.dataset.region = region.id;
         if (!movingRegions.has(region)) {
           const { left, right, top, bottom } = region.bounds;
-          movingRegions.set(region, {
+          const movement = {
             centerX: (left + right) / 2,
             centerY: (top + bottom) / 2,
             progress: 0,
-            rows: buildRows(region),
+            pointer,
             startedAt: performance.now(),
-          });
+          };
+          prepareMovement(region, movement);
+          movingRegions.set(region, movement);
+        } else {
+          movingRegions.get(region).pointer = pointer;
         }
       } else {
         delete canvas.dataset.region;
@@ -301,7 +366,7 @@
       view = { ratio, scale, x: (width - mapWidth * scale) / 2, y: (height - mapHeight * scale) / 2 };
       canvas.width = mapLayer.width = Math.round(width * ratio);
       canvas.height = mapLayer.height = Math.round(height * ratio);
-      for (const [region, movement] of movingRegions) movement.rows = buildRows(region);
+      for (const [region, movement] of movingRegions) prepareMovement(region, movement);
       refreshMapLayer();
     }
 
@@ -315,9 +380,12 @@
         const zoom = zoomFor(progress);
         const resizedX = centerX + (x - centerX) / zoom;
         const resizedY = centerY + (y - centerY) / zoom;
-        if (ctx.isPointInPath(activeRegion.path, resizedX, resizedY)) return;
+        if (ctx.isPointInPath(activeRegion.path, resizedX, resizedY)) {
+          activate(activeRegion, { x, y });
+          return;
+        }
       }
-      activate(regions.find(({ path }) => ctx.isPointInPath(path, x, y)));
+      activate(regions.find(({ path }) => ctx.isPointInPath(path, x, y)), { x, y });
     });
     canvas.addEventListener('pointerleave', () => activate(undefined));
     canHover.addEventListener('change', () => {
@@ -330,12 +398,4 @@
   }
 
   document.querySelectorAll('.prototype-map').forEach(attachMap);
-
-  const search = document.querySelector('#home input');
-  document.querySelectorAll('#home button').forEach((button) => {
-    button.addEventListener('click', () => {
-      search.value = button.textContent.trim();
-      search.focus();
-    });
-  });
 })();

@@ -14,3 +14,43 @@ header img[src="assets/logo.png"] {
     linear-gradient(90deg, rgb(124 205 142 / 12%) 1px, transparent 1px);
   background-size: 100% 100%, 30px 30px, 30px 30px;
 }
+
+.variant-navigation {
+  border-top: 1px solid #e6eeea;
+  background: #f7fbf9;
+}
+
+.variant-navigation-inner {
+  display: flex;
+  max-width: 80rem;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 auto;
+  padding: 0.6rem clamp(1rem, 3vw, 2rem);
+}
+
+.variant-navigation a {
+  border: 1px solid #dce8e3;
+  border-radius: 0.5rem;
+  background: #fff;
+  padding: 0.35rem 0.65rem;
+  color: #35534a;
+  font-size: 0.8rem;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.variant-navigation a:hover {
+  background: #edf7f1;
+}
+
+.variant-navigation a[aria-current="page"] {
+  border-color: #aacdbb;
+  background: #e2f2e8;
+  color: #174e38;
+}
+
+.variant-navigation a:focus-visible {
+  outline: 2px solid #217353;
+  outline-offset: 2px;
+}
