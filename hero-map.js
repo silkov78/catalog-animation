@@ -2,12 +2,11 @@
   const mapWidth = 1000;
   const mapHeight = 871;
   const fontWidth = 1.12;
-  const hoverZoom = 0.10;
   const hoverDuration = 320;
   const variant = document.body.dataset.mapVariant;
   const introName = document.body.dataset.mapIntro;
   const introEffect = introName === 'living' ? livingPosterIntro : undefined;
-  const posterFontScale = document.body.dataset.posterFonts === 'living-typographic' ? 1 + hoverZoom : 1;
+  const posterFontScale = document.body.dataset.posterFonts === 'living-typographic' ? 1.1 : 1;
   const isContinuous = document.body.dataset.mapDisplay === 'continuous';
   const posterMotion = (introEffect || isContinuous) && matchMedia('(prefers-reduced-motion: no-preference)');
   const continuousFadeDuration = 900;
@@ -78,10 +77,6 @@
       context.setTransform(scale * ratio, 0, 0, scale * ratio, x * ratio, y * ratio);
     }
 
-    function zoomFor(progress) {
-      return 1 + hoverZoom * smoothProgress(progress);
-    }
-
     function smoothProgress(progress) {
       return progress * progress * (3 - 2 * progress);
     }
@@ -137,7 +132,7 @@
         const metrics = ctx.measureText(name);
         ascent = Math.max(ascent, metrics.actualBoundingBoxAscent);
         descent = Math.max(descent, metrics.actualBoundingBoxDescent);
-        return { name, font, fontSize, width: metrics.width * fontWidth };
+        return { name, font, width: metrics.width * fontWidth };
       });
       ctx.restore();
       return { labels, inkHeight: ascent + descent };
@@ -231,7 +226,7 @@
       ctx.textBaseline = 'middle';
     }
 
-    function drawNames(path, rows, seconds, opacity, { fill = '#0c8955', focus, fontScale = 1, rowAnchor } = {}) {
+    function drawNames(path, rows, seconds, opacity, { fill = '#0c8955', focus } = {}) {
       if (opacity <= 0) return;
       ctx.save();
       ctx.clip(path);
@@ -239,17 +234,15 @@
       ctx.fillStyle = focus ? makeSpotlight(focus) : fill;
 
       for (const row of rows) {
-        const rowY = rowAnchor === undefined ? row.y : rowAnchor + (row.y - rowAnchor) * fontScale;
         const shift = (row.phase + row.speed * seconds) % row.length;
         for (let start = row.left + shift - row.length; start < row.right; start += row.length) {
-          for (const { name, font, fontSize, width, x } of row.labels) {
-            const drawnWidth = width * fontScale;
-            const labelX = start + x + (width - drawnWidth) / 2;
-            if (labelX + drawnWidth < row.left || labelX > row.right) continue;
-            const visibleWidth = Math.min(row.visibleRight, labelX + drawnWidth) - Math.max(row.visibleLeft, labelX);
-            ctx.globalAlpha = opacity * Math.max(0, Math.min(1, visibleWidth / Math.min(drawnWidth, 24)));
-            ctx.font = fontScale === 1 ? font : `900 ${fontSize * fontScale}px "Arial Black", Arial, sans-serif`;
-            ctx.fillText(name, labelX / fontWidth, rowY);
+          for (const { name, font, width, x } of row.labels) {
+            const labelX = start + x;
+            if (labelX + width < row.left || labelX > row.right) continue;
+            const visibleWidth = Math.min(row.visibleRight, labelX + width) - Math.max(row.visibleLeft, labelX);
+            ctx.globalAlpha = opacity * Math.max(0, Math.min(1, visibleWidth / Math.min(width, 24)));
+            ctx.font = font;
+            ctx.fillText(name, labelX / fontWidth, row.y);
           }
         }
       }
@@ -316,36 +309,29 @@
       return mask;
     }
 
-    function drawVariant(path, movement, elapsed, opacity, zoom) {
+    function drawVariant(path, movement, elapsed, opacity) {
       const seconds = elapsed / 1000;
       if (variant === 'atlas') {
         drawNames(path, movement.rows, seconds * 1.28, opacity * 0.63, { fill: '#3a9d77' });
         drawNames(path, movement.cityRows, seconds * 0.65, opacity, { fill: '#104a35' });
       } else if (isSpotlight) {
-        const { centerX, centerY, pointer } = movement;
-        const x = centerX + (pointer.x - centerX) / zoom;
-        const y = centerY + (pointer.y - centerY) / zoom;
-        const focus = { x: (view.x + x * view.scale) / fontWidth, y: view.y + y * view.scale, radius: spotlightRadius / zoom };
+        const { x, y } = movement.pointer;
+        const focus = { x: (view.x + x * view.scale) / fontWidth, y: view.y + y * view.scale, radius: spotlightRadius };
         drawNames(path, movement.rows, seconds, opacity, { focus });
       } else {
-        const rowAnchor = introEffect ? view.y + movement.centerY * view.scale : undefined;
-        drawNames(path, movement.rows, seconds, opacity, { fontScale: introEffect ? 1 / zoom : 1, rowAnchor });
+        drawNames(path, movement.rows, seconds, opacity);
       }
     }
 
     function drawMovingRegion(region, movement, time) {
-      const { centerX, centerY, progress, lift, startedAt } = movement;
-      const zoom = zoomFor(lift);
+      const { progress, lift, startedAt } = movement;
       const opacity = smoothProgress(progress);
       const { path } = region;
 
       ctx.save();
       transformMap(ctx);
-      ctx.translate(centerX, centerY);
-      ctx.scale(zoom, zoom);
-      ctx.translate(-centerX, -centerY);
 
-      // Reveal the grid through the moving outline while covering neighboring details below it.
+      // Reveal the grid through the selected region as its details fade out.
       ctx.globalCompositeOperation = 'destination-out';
       ctx.fillStyle = '#000';
       ctx.fill(path);
@@ -368,7 +354,7 @@
         ctx.globalAlpha = 1;
       }
 
-      drawVariant(path, movement, time - startedAt, opacity, zoom);
+      drawVariant(path, movement, time - startedAt, opacity);
       styleBoundary(ctx);
       ctx.stroke(path);
       ctx.restore();
@@ -402,7 +388,7 @@
         return;
       }
 
-      // Remove the flat outlines before painting the transitioning regions in front of the map.
+      // Redraw the selected outlines above their transitioning contents.
       ctx.save();
       transformMap(ctx);
       ctx.globalCompositeOperation = 'destination-out';
@@ -420,7 +406,7 @@
         ctx.save();
         transformMap(ctx);
         for (const [{ path }, movement] of movingRegions) {
-          if (!movement.lift) drawVariant(path, movement, time - movement.startedAt, smoothProgress(movement.progress), 1);
+          if (!movement.lift) drawVariant(path, movement, time - movement.startedAt, smoothProgress(movement.progress));
         }
         ctx.restore();
       }
@@ -464,10 +450,7 @@
 
       for (const revealed of revealedRegions) {
         if (movingRegions.has(revealed)) continue;
-        const { left, right, top, bottom } = revealed.bounds;
         const movement = {
-          centerX: (left + right) / 2,
-          centerY: (top + bottom) / 2,
           progress: 0,
           lift: 0,
           pointer,
@@ -521,16 +504,6 @@
       const rect = canvas.getBoundingClientRect();
       const x = (event.clientX - rect.left - view.x) / view.scale;
       const y = (event.clientY - rect.top - view.y) / view.scale;
-      if (activeRegion) {
-        const { lift, centerX, centerY } = movingRegions.get(activeRegion);
-        const zoom = zoomFor(lift);
-        const resizedX = centerX + (x - centerX) / zoom;
-        const resizedY = centerY + (y - centerY) / zoom;
-        if (ctx.isPointInPath(activeRegion.path, resizedX, resizedY)) {
-          activate(activeRegion, { x, y });
-          return;
-        }
-      }
       activate(regions.find(({ path }) => ctx.isPointInPath(path, x, y)), { x, y });
     });
     canvas.addEventListener('pointerleave', () => activate(undefined));
