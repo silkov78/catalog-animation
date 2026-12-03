@@ -106,6 +106,18 @@
       const rowHeight = height / count;
       const fontSize = Math.min(height / baseRowCount, 21) * 0.8649;
       const places = settlementsByRegion[region.id];
+      const groups = Array.from({ length: count }, () => []);
+      places.forEach(({ name, size }, index) => {
+        const font = `900 ${fontSize * size}px "Arial Black", Arial, sans-serif`;
+        ctx.font = font;
+        groups[index % count].push({ name, font, width: ctx.measureText(name).width * fontWidth });
+      });
+
+      const staggeredGroups = groups.map((group, index) => {
+        const shift = index % 2 * (1 + Math.floor(index / 2) % 3);
+        const split = group.length - shift;
+        return [...group.slice(split), ...group.slice(0, split)];
+      });
 
       return Array.from({ length: count }, (_, index) => {
         const mapY = top + (index + 0.5) * (bottom - top) / count;
@@ -114,15 +126,16 @@
         let visibleRight = right;
         while (visibleRight > visibleLeft && !ctx.isPointInPath(region.path, visibleRight, mapY)) visibleRight -= 3;
         let length = 0;
-        const labels = places.filter((_, position) => position % count === index).map(({ name, size }) => {
-          const font = `900 ${fontSize * size}px "Arial Black", Arial, sans-serif`;
-          ctx.font = font;
-          const width = ctx.measureText(name).width * fontWidth;
-          const label = { name, font, width, x: length };
-          length += width + rowHeight * 0.52;
+        // Each pass brings the previous track's group into this row.
+        const track = Array.from({ length: count }, (_, pass) => staggeredGroups[(index + count - pass) % count]).flat();
+        const labels = track.map((place) => {
+          const label = { ...place, x: length };
+          length += place.width + rowHeight * 0.52;
           return label;
         });
 
+        const stagger = (index * 37 % 97) / 97;
+        const startX = visibleLeft + (visibleRight - visibleLeft) * stagger * 0.42;
         return {
           labels,
           length,
@@ -131,7 +144,7 @@
           visibleLeft: view.x + visibleLeft * view.scale,
           visibleRight: view.x + visibleRight * view.scale,
           y: view.y + mapY * view.scale,
-          phase: ((visibleLeft - left) * view.scale + 5 + index % 3 * 8) % length,
+          phase: ((startX - left) * view.scale + 4) % length,
           speed: 20 + index % 4 * 3.5,
         };
       });

@@ -18,7 +18,7 @@ const villageStems = {
 };
 
 const settlementsByRegion = Object.fromEntries(Object.entries(cityNames).map(([id, cities]) => {
-  const places = cities.map((name, index) => ({ name, size: index < 3 ? 1 : 0.84 }));
+  const places = cities.map((name, index) => ({ name, size: index < 3 ? 0.94 : 0.80 }));
   const endings = ['о', 'ка', 'цы', 'ичи'];
   endings.forEach((_, offset) => {
     villageStems[id].forEach((stem, index) => {
