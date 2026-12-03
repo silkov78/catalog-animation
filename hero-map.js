@@ -105,18 +105,32 @@
       const { left, right, top, bottom } = region.bounds;
       const height = (bottom - top) * view.scale;
       const baseRowCount = Math.max(7, Math.min(10, Math.round(height / 18)));
-      const count = baseRowCount + 1;
-      const rowHeight = height / count;
+      const baseRowHeight = height / (baseRowCount + 1);
       const cityFontSize = Math.min(height / baseRowCount, 21) * 0.813;
       const villageFontSize = Math.min(9.5, view.scale * 23) * 1.056;
       const places = settlementsByRegion[region.id];
-      const groups = Array.from({ length: count }, () => []);
-      places.forEach(({ name, size, isVillage }, index) => {
+      let ascent = 0;
+      let descent = 0;
+      ctx.save();
+      ctx.textBaseline = 'middle';
+      const measuredPlaces = places.map(({ name, size, isVillage }) => {
         const fontSize = isVillage ? villageFontSize : cityFontSize * size;
         const font = `900 ${fontSize}px "Arial Black", Arial, sans-serif`;
         ctx.font = font;
-        groups[index % count].push({ name, font, width: ctx.measureText(name).width * fontWidth });
+        const metrics = ctx.measureText(name);
+        ascent = Math.max(ascent, metrics.actualBoundingBoxAscent);
+        descent = Math.max(descent, metrics.actualBoundingBoxDescent);
+        return { name, font, width: metrics.width * fontWidth };
       });
+      ctx.restore();
+
+      const inkHeight = ascent + descent;
+      const gap = Math.max(0, baseRowHeight - inkHeight);
+      const rowSpacing = baseRowHeight - gap * (1 - 0.75 ** 3);
+      const count = Math.max(baseRowCount + 1, 1 + Math.floor((height - inkHeight) / rowSpacing));
+      const firstRowY = top + (height - (count - 1) * rowSpacing) / (2 * view.scale);
+      const groups = Array.from({ length: count }, () => []);
+      measuredPlaces.forEach((place, index) => groups[index % count].push(place));
 
       const staggeredGroups = groups.map((group, index) => {
         const shift = index % 2 * (1 + Math.floor(index / 2) % 3);
@@ -125,7 +139,7 @@
       });
 
       return Array.from({ length: count }, (_, index) => {
-        const mapY = top + (index + 0.5) * (bottom - top) / count;
+        const mapY = firstRowY + index * rowSpacing / view.scale;
         let visibleLeft = left;
         while (visibleLeft < right && !ctx.isPointInPath(region.path, visibleLeft, mapY)) visibleLeft += 3;
         let visibleRight = right;
@@ -135,7 +149,7 @@
         const track = Array.from({ length: count }, (_, pass) => staggeredGroups[(index + count - pass) % count]).flat();
         const labels = track.map((place) => {
           const label = { ...place, x: length };
-          length += place.width + rowHeight * 0.52;
+          length += place.width + baseRowHeight * 0.52;
           return label;
         });
 
