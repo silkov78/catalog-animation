@@ -108,7 +108,7 @@
       const count = baseRowCount + 1;
       const rowHeight = height / count;
       const cityFontSize = Math.min(height / baseRowCount, 21) * 0.813;
-      const villageFontSize = Math.min(9.5, view.scale * 23);
+      const villageFontSize = Math.min(9.5, view.scale * 23) * 1.056;
       const places = settlementsByRegion[region.id];
       const groups = Array.from({ length: count }, () => []);
       places.forEach(({ name, size, isVillage }, index) => {
