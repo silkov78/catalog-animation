@@ -7,6 +7,7 @@
   const variant = document.body.dataset.mapVariant;
   const introName = document.body.dataset.mapIntro;
   const introEffect = introName === 'living' ? livingPosterIntro : undefined;
+  const posterFontScale = document.body.dataset.posterFonts === 'living-typographic' ? 1 + hoverZoom : 1;
   const isContinuous = document.body.dataset.mapDisplay === 'continuous';
   const posterMotion = (introEffect || isContinuous) && matchMedia('(prefers-reduced-motion: no-preference)');
   const continuousFadeDuration = 900;
@@ -123,20 +124,20 @@
       return { baseRowCount, baseRowHeight, cityFontSize };
     }
 
-    function measureLabels(places, cityFontSize) {
+    function measureLabels(places, cityFontSize, sizeScale = 1) {
       const villageFontSize = Math.min(9.5, view.scale * 23) * 1.056;
       let ascent = 0;
       let descent = 0;
       ctx.save();
       ctx.textBaseline = 'middle';
       const labels = places.map(({ name, size, isVillage }) => {
-        const fontSize = isVillage ? villageFontSize : cityFontSize * size;
+        const fontSize = (isVillage ? villageFontSize : cityFontSize * size) * sizeScale;
         const font = `900 ${fontSize}px "Arial Black", Arial, sans-serif`;
         ctx.font = font;
         const metrics = ctx.measureText(name);
         ascent = Math.max(ascent, metrics.actualBoundingBoxAscent);
         descent = Math.max(descent, metrics.actualBoundingBoxDescent);
-        return { name, font, width: metrics.width * fontWidth };
+        return { name, font, fontSize, width: metrics.width * fontWidth };
       });
       ctx.restore();
       return { labels, inkHeight: ascent + descent };
@@ -162,7 +163,7 @@
       const height = (bottom - top) * view.scale;
       const { baseRowCount, baseRowHeight, cityFontSize } = baseTypography(height);
       const places = settlementsByRegion[region.id].filter(place => !layer || Boolean(place.isVillage) === (layer === 'villages'));
-      const { labels: measuredPlaces, inkHeight } = measureLabels(places, posterTypography?.cityFontSize ?? cityFontSize);
+      const { labels: measuredPlaces, inkHeight } = measureLabels(places, posterTypography?.cityFontSize ?? cityFontSize, posterFontScale);
       const gap = Math.max(0, baseRowHeight - inkHeight);
       let rowSpacing = baseRowHeight - gap * (1 - 0.75 ** 3);
       let count = Math.max(baseRowCount + 1, 1 + Math.floor((height - inkHeight) / rowSpacing));
@@ -230,7 +231,7 @@
       ctx.textBaseline = 'middle';
     }
 
-    function drawNames(path, rows, seconds, opacity, { fill = '#0c8955', focus } = {}) {
+    function drawNames(path, rows, seconds, opacity, { fill = '#0c8955', focus, fontScale = 1, rowAnchor } = {}) {
       if (opacity <= 0) return;
       ctx.save();
       ctx.clip(path);
@@ -238,15 +239,17 @@
       ctx.fillStyle = focus ? makeSpotlight(focus) : fill;
 
       for (const row of rows) {
+        const rowY = rowAnchor === undefined ? row.y : rowAnchor + (row.y - rowAnchor) * fontScale;
         const shift = (row.phase + row.speed * seconds) % row.length;
         for (let start = row.left + shift - row.length; start < row.right; start += row.length) {
-          for (const { name, font, width, x } of row.labels) {
-            const labelX = start + x;
-            if (labelX + width < row.left || labelX > row.right) continue;
-            const visibleWidth = Math.min(row.visibleRight, labelX + width) - Math.max(row.visibleLeft, labelX);
-            ctx.globalAlpha = opacity * Math.max(0, Math.min(1, visibleWidth / Math.min(width, 24)));
-            ctx.font = font;
-            ctx.fillText(name, labelX / fontWidth, row.y);
+          for (const { name, font, fontSize, width, x } of row.labels) {
+            const drawnWidth = width * fontScale;
+            const labelX = start + x + (width - drawnWidth) / 2;
+            if (labelX + drawnWidth < row.left || labelX > row.right) continue;
+            const visibleWidth = Math.min(row.visibleRight, labelX + drawnWidth) - Math.max(row.visibleLeft, labelX);
+            ctx.globalAlpha = opacity * Math.max(0, Math.min(1, visibleWidth / Math.min(drawnWidth, 24)));
+            ctx.font = fontScale === 1 ? font : `900 ${fontSize * fontScale}px "Arial Black", Arial, sans-serif`;
+            ctx.fillText(name, labelX / fontWidth, rowY);
           }
         }
       }
@@ -325,7 +328,8 @@
         const focus = { x: (view.x + x * view.scale) / fontWidth, y: view.y + y * view.scale, radius: spotlightRadius / zoom };
         drawNames(path, movement.rows, seconds, opacity, { focus });
       } else {
-        drawNames(path, movement.rows, seconds, opacity);
+        const rowAnchor = introEffect ? view.y + movement.centerY * view.scale : undefined;
+        drawNames(path, movement.rows, seconds, opacity, { fontScale: introEffect ? 1 / zoom : 1, rowAnchor });
       }
     }
 
