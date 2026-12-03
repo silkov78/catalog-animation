@@ -101,9 +101,10 @@
     function buildRows(region) {
       const { left, right, top, bottom } = region.bounds;
       const height = (bottom - top) * view.scale;
-      const count = Math.max(7, Math.min(10, Math.round(height / 18)));
+      const baseRowCount = Math.max(7, Math.min(10, Math.round(height / 18)));
+      const count = baseRowCount + 1;
       const rowHeight = height / count;
-      const fontSize = Math.min(rowHeight, 21) * 0.93;
+      const fontSize = Math.min(height / baseRowCount, 21) * 0.8649;
       const places = settlementsByRegion[region.id];
 
       return Array.from({ length: count }, (_, index) => {
@@ -131,7 +132,7 @@
           visibleRight: view.x + visibleRight * view.scale,
           y: view.y + mapY * view.scale,
           phase: ((visibleLeft - left) * view.scale + 5 + index % 3 * 8) % length,
-          speed: 18 + index % 4 * 3.5,
+          speed: 20 + index % 4 * 3.5,
         };
       });
     }
