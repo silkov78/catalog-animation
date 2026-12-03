@@ -15,6 +15,10 @@ header img[src="assets/logo.png"] {
   background-size: 100% 100%, 30px 30px, 30px 30px;
 }
 
+[data-map-display="continuous"] .prototype-map {
+  background-image: none;
+}
+
 .variant-navigation {
   border-top: 1px solid #e6eeea;
   background: #f7fbf9;

@@ -7,7 +7,9 @@
   const variant = document.body.dataset.mapVariant;
   const introName = document.body.dataset.mapIntro;
   const introEffect = introName === 'living' ? livingPosterIntro : undefined;
-  const introMotion = introEffect && matchMedia('(prefers-reduced-motion: no-preference)');
+  const isContinuous = document.body.dataset.mapDisplay === 'continuous';
+  const posterMotion = (introEffect || isContinuous) && matchMedia('(prefers-reduced-motion: no-preference)');
+  const continuousFadeDuration = 900;
   const isSpotlight = variant === 'spotlight';
   const spotlightRadius = 84;
   const canHover = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
@@ -16,8 +18,8 @@
   const countryPath = new Path2D();
   regions.forEach(({ path }) => countryPath.addPath(path));
 
-  const details = new Image();
-  details.src = 'assets/map-details.svg';
+  const details = isContinuous ? undefined : new Image();
+  if (details) details.src = 'assets/map-details.svg';
 
   function getRegionBounds(path, context) {
     context.clearRect(0, 0, mapWidth, mapHeight);
@@ -58,10 +60,10 @@
     let activeRegion;
     let animationFrame;
     let lastFrameTime;
-    let introScene;
-    let introStartedAt;
-    let introVisible = false;
-    let introComplete = !introMotion?.matches;
+    let posterScene;
+    let posterStartedAt;
+    let posterVisible = false;
+    let introComplete = !introEffect || !posterMotion.matches;
     const movingRegions = new Map();
     const revealedRegions = new Set();
 
@@ -92,7 +94,7 @@
     function drawMapDetails(context, path) {
       context.fillStyle = 'rgba(124, 205, 142, 0.06)';
       context.fill(path);
-      if (details.complete && details.naturalWidth) {
+      if (details?.complete && details.naturalWidth) {
         context.save();
         context.clip(path);
         const height = mapHeight * 0.9;
@@ -107,11 +109,11 @@
       mapCtx.clearRect(0, 0, mapLayer.width, mapLayer.height);
       mapCtx.save();
       transformMap(mapCtx);
-      drawMapDetails(mapCtx, countryPath);
+      if (!isContinuous) drawMapDetails(mapCtx, countryPath);
       styleBoundary(mapCtx);
       for (const { path } of regions) mapCtx.stroke(path);
       mapCtx.restore();
-      if (!movingRegions.size && introComplete) showMapLayer();
+      if (!isContinuous && !movingRegions.size && introComplete) showMapLayer();
     }
 
     function baseTypography(height) {
@@ -252,7 +254,7 @@
       ctx.restore();
     }
 
-    function createIntroScene() {
+    function createPosterScene() {
       const posterRegions = regions.map((region) => ({ path: region.path, rows: buildRows(region) }));
 
       function base(opacity) {
@@ -275,16 +277,31 @@
     }
 
     function playIntro(time) {
-      if (!introVisible) return;
-      introStartedAt ??= time;
-      const elapsed = time - introStartedAt;
+      if (!posterVisible) return;
+      posterStartedAt ??= time;
+      const elapsed = time - posterStartedAt;
       if (elapsed >= introEffect.duration) {
         introComplete = true;
         showMapLayer();
         return;
       }
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      introEffect.draw(introScene, elapsed);
+      introEffect.draw(posterScene, elapsed);
+      animationFrame = requestAnimationFrame(animate);
+    }
+
+    function drawContinuousPoster(elapsed) {
+      const moving = posterMotion.matches;
+      const opacity = moving ? smoothProgress(Math.min(1, elapsed / continuousFadeDuration)) : 1;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      posterScene.words(moving ? elapsed / 930 : 0, opacity);
+      posterScene.base(opacity);
+    }
+
+    function playContinuousPoster(time) {
+      if (!posterVisible || !posterMotion.matches) return;
+      posterStartedAt ??= time;
+      drawContinuousPoster(time - posterStartedAt);
       animationFrame = requestAnimationFrame(animate);
     }
 
@@ -356,6 +373,10 @@
     function animate(time) {
       animationFrame = undefined;
       if (!view) return;
+      if (isContinuous) {
+        playContinuousPoster(time);
+        return;
+      }
       if (!introComplete) {
         playIntro(time);
         return;
@@ -481,17 +502,18 @@
       canvas.height = mapLayer.height = Math.round(height * ratio);
       for (const [region, movement] of movingRegions) prepareMovement(region, movement);
       refreshMapLayer();
-      if (!introComplete) {
-        introScene = createIntroScene();
+      if (isContinuous || !introComplete) {
+        posterScene = createPosterScene();
         const now = performance.now();
-        const elapsed = Math.min(now - (introStartedAt ?? now), introEffect.duration);
-        introEffect.draw(introScene, elapsed);
-        if (introVisible) animationFrame ??= requestAnimationFrame(animate);
+        const elapsed = now - (posterStartedAt ?? now);
+        if (isContinuous) drawContinuousPoster(elapsed);
+        else introEffect.draw(posterScene, Math.min(elapsed, introEffect.duration));
+        if (posterVisible && posterMotion.matches) animationFrame ??= requestAnimationFrame(animate);
       }
     }
 
     canvas.addEventListener('pointermove', (event) => {
-      if (!canHover.matches || event.pointerType !== 'mouse' || !view) return;
+      if (isContinuous || !canHover.matches || event.pointerType !== 'mouse' || !view) return;
       const rect = canvas.getBoundingClientRect();
       const x = (event.clientX - rect.left - view.x) / view.scale;
       const y = (event.clientY - rect.top - view.y) / view.scale;
@@ -509,19 +531,25 @@
     });
     canvas.addEventListener('pointerleave', () => activate(undefined));
     canHover.addEventListener('change', () => {
+      if (isContinuous) return;
       activate(undefined);
       movingRegions.clear();
       if (view) showMapLayer();
     });
-    details.addEventListener('load', refreshMapLayer);
+    details?.addEventListener('load', refreshMapLayer);
     new ResizeObserver(resize).observe(canvas);
-    if (introEffect) {
+    if (posterMotion) {
       new IntersectionObserver(([entry]) => {
-        introVisible = entry.isIntersecting;
-        if (introScene && introVisible && !introComplete) animationFrame ??= requestAnimationFrame(animate);
+        posterVisible = entry.isIntersecting;
+        if (posterScene && posterVisible && posterMotion.matches && (isContinuous || !introComplete)) {
+          animationFrame ??= requestAnimationFrame(animate);
+        }
       }).observe(canvas);
-      introMotion.addEventListener('change', () => {
-        if (!introMotion.matches && !introComplete) {
+      posterMotion.addEventListener('change', () => {
+        if (isContinuous && posterScene) {
+          if (posterMotion.matches && posterVisible) animationFrame ??= requestAnimationFrame(animate);
+          else if (!posterMotion.matches) drawContinuousPoster(0);
+        } else if (!posterMotion.matches && !introComplete) {
           introComplete = true;
           if (view) showMapLayer();
         }
