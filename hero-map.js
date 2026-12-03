@@ -5,6 +5,9 @@
   const hoverZoom = 0.10;
   const hoverDuration = 320;
   const variant = document.body.dataset.mapVariant;
+  const introName = document.body.dataset.mapIntro;
+  const introEffect = introName === 'living' ? livingPosterIntro : undefined;
+  const introMotion = introEffect && matchMedia('(prefers-reduced-motion: no-preference)');
   const isSpotlight = variant === 'spotlight';
   const spotlightRadius = 84;
   const canHover = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
@@ -55,6 +58,10 @@
     let activeRegion;
     let animationFrame;
     let lastFrameTime;
+    let introScene;
+    let introStartedAt;
+    let introVisible = false;
+    let introComplete = !introMotion?.matches;
     const movingRegions = new Map();
     const revealedRegions = new Set();
 
@@ -104,7 +111,7 @@
       styleBoundary(mapCtx);
       for (const { path } of regions) mapCtx.stroke(path);
       mapCtx.restore();
-      if (!movingRegions.size) showMapLayer();
+      if (!movingRegions.size && introComplete) showMapLayer();
     }
 
     function baseTypography(height) {
@@ -222,6 +229,7 @@
     }
 
     function drawNames(path, rows, seconds, opacity, { fill = '#0c8955', focus } = {}) {
+      if (opacity <= 0) return;
       ctx.save();
       ctx.clip(path);
       transformText();
@@ -242,6 +250,42 @@
       }
 
       ctx.restore();
+    }
+
+    function createIntroScene() {
+      const posterRegions = regions.map((region) => ({ path: region.path, rows: buildRows(region) }));
+
+      function base(opacity) {
+        if (opacity <= 0) return;
+        ctx.save();
+        ctx.globalAlpha = opacity;
+        ctx.drawImage(mapLayer, 0, 0);
+        ctx.restore();
+      }
+
+      function words(seconds, opacity) {
+        if (opacity <= 0) return;
+        ctx.save();
+        transformMap(ctx);
+        for (const { path, rows } of posterRegions) drawNames(path, rows, seconds, opacity);
+        ctx.restore();
+      }
+
+      return { base, words };
+    }
+
+    function playIntro(time) {
+      if (!introVisible) return;
+      introStartedAt ??= time;
+      const elapsed = time - introStartedAt;
+      if (elapsed >= introEffect.duration) {
+        introComplete = true;
+        showMapLayer();
+        return;
+      }
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      introEffect.draw(introScene, elapsed);
+      animationFrame = requestAnimationFrame(animate);
     }
 
     function makeSpotlight({ x, y, radius }) {
@@ -312,6 +356,10 @@
     function animate(time) {
       animationFrame = undefined;
       if (!view) return;
+      if (!introComplete) {
+        playIntro(time);
+        return;
+      }
 
       const delta = Math.min(time - (lastFrameTime ?? time), 50) / hoverDuration;
       lastFrameTime = time;
@@ -378,6 +426,7 @@
 
     function activate(region, pointer) {
       if (!isSpotlight && region === activeRegion) return;
+      if (region) introComplete = true;
       activeRegion = region;
       revealedRegions.clear();
       if (region) {
@@ -432,6 +481,13 @@
       canvas.height = mapLayer.height = Math.round(height * ratio);
       for (const [region, movement] of movingRegions) prepareMovement(region, movement);
       refreshMapLayer();
+      if (!introComplete) {
+        introScene = createIntroScene();
+        const now = performance.now();
+        const elapsed = Math.min(now - (introStartedAt ?? now), introEffect.duration);
+        introEffect.draw(introScene, elapsed);
+        if (introVisible) animationFrame ??= requestAnimationFrame(animate);
+      }
     }
 
     canvas.addEventListener('pointermove', (event) => {
@@ -459,6 +515,18 @@
     });
     details.addEventListener('load', refreshMapLayer);
     new ResizeObserver(resize).observe(canvas);
+    if (introEffect) {
+      new IntersectionObserver(([entry]) => {
+        introVisible = entry.isIntersecting;
+        if (introScene && introVisible && !introComplete) animationFrame ??= requestAnimationFrame(animate);
+      }).observe(canvas);
+      introMotion.addEventListener('change', () => {
+        if (!introMotion.matches && !introComplete) {
+          introComplete = true;
+          if (view) showMapLayer();
+        }
+      });
+    }
   }
 
   document.querySelectorAll('.prototype-map').forEach(attachMap);
