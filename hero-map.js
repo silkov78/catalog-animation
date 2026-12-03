@@ -103,6 +103,7 @@
       const height = (bottom - top) * view.scale;
       const count = Math.max(7, Math.min(10, Math.round(height / 18)));
       const rowHeight = height / count;
+      const fontSize = Math.min(rowHeight, 21) * 0.93;
       const places = settlementsByRegion[region.id];
 
       return Array.from({ length: count }, (_, index) => {
@@ -113,7 +114,7 @@
         while (visibleRight > visibleLeft && !ctx.isPointInPath(region.path, visibleRight, mapY)) visibleRight -= 3;
         let length = 0;
         const labels = places.filter((_, position) => position % count === index).map(({ name, size }) => {
-          const font = `900 ${Math.min(rowHeight, 21) * size}px "Arial Black", Arial, sans-serif`;
+          const font = `900 ${fontSize * size}px "Arial Black", Arial, sans-serif`;
           ctx.font = font;
           const width = ctx.measureText(name).width * fontWidth;
           const label = { name, font, width, x: length };
@@ -130,7 +131,7 @@
           visibleRight: view.x + visibleRight * view.scale,
           y: view.y + mapY * view.scale,
           phase: ((visibleLeft - left) * view.scale + 5 + index % 3 * 8) % length,
-          speed: 16 + index % 4 * 3,
+          speed: 18 + index % 4 * 3.5,
         };
       });
     }
