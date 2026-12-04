@@ -201,7 +201,7 @@
       } else if (extraVillages) {
         places = places.concat(extraVillages);
       }
-      const fontScale = cityLayer ? posterFontScale * 0.8925 : posterFontScale;
+      const fontScale = cityLayer ? posterFontScale * 0.8925 * 1.07 : posterFontScale;
       const { labels: measuredPlaces } = measureLabels(places, cityFontSize, fontScale);
       const edgeRows = layer === 'villages' ? 1 : 0;
       const rowsThatFit = height / rowSpacing;
