@@ -2,7 +2,7 @@
   const mapWidth = 1000;
   const mapHeight = 871;
   const fontWidth = 1.12;
-  const villageColor = '#5b8d78';
+  const villageColor = '#418d65';
   const hoverDuration = 320;
   const variant = document.body.dataset.mapVariant;
   const introName = document.body.dataset.mapIntro;
