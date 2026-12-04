@@ -11,6 +11,7 @@
   const posterMotion = (introEffect || isContinuous) && matchMedia('(prefers-reduced-motion: no-preference)');
   const continuousFadeDuration = 900;
   const isSpotlight = variant === 'spotlight';
+  const isAtlas = variant === 'atlas';
   const spotlightRadius = 84;
   const canHover = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
   const regions = Object.entries(belarusGeometry.regions).map(([id, outline]) => ({ id, path: new Path2D(outline) }));
@@ -144,21 +145,33 @@
         const { baseRowHeight, cityFontSize } = baseTypography(height);
         const { inkHeight } = measureLabels(settlementsByRegion[id], cityFontSize);
         const count = Math.max(12, Math.min(17, Math.round(height / Math.max(10, inkHeight + 1))));
-        return { baseRowHeight, cityFontSize, rowSpacing: height / count };
+        const metrics = { baseRowHeight, cityFontSize, rowSpacing: height / count };
+        if (isAtlas) {
+          const villages = settlementsByRegion[id].filter(({ isVillage }) => isVillage);
+          const { inkHeight: villageInkHeight } = measureLabels(villages, cityFontSize);
+          const gap = Math.max(0, baseRowHeight - villageInkHeight);
+          metrics.atlasVillageSpacing = baseRowHeight - gap * (1 - 0.75 ** 3);
+          metrics.atlasCitySpacing = height / 5;
+        }
+        return metrics;
       });
-      return {
-        baseRowHeight: (first.baseRowHeight + second.baseRowHeight) / 2,
-        cityFontSize: (first.cityFontSize + second.cityFontSize) / 2,
-        rowSpacing: (first.rowSpacing + second.rowSpacing) / 2,
-      };
+      const typography = {};
+      for (const key of Object.keys(first)) typography[key] = (first[key] + second[key]) / 2;
+      return typography;
     }
 
-    function buildRows(region) {
+    function buildRows(region, layer) {
       const { left, right, top, bottom } = region.bounds;
       const height = (bottom - top) * view.scale;
-      const { baseRowHeight, cityFontSize, rowSpacing } = posterTypography;
-      const { labels: measuredPlaces } = measureLabels(settlementsByRegion[region.id], cityFontSize, posterFontScale);
-      const count = Math.max(1, Math.floor(height / rowSpacing + 1e-8));
+      const { baseRowHeight, cityFontSize, atlasCitySpacing, atlasVillageSpacing } = posterTypography;
+      let rowSpacing = posterTypography.rowSpacing;
+      let places = settlementsByRegion[region.id];
+      if (layer) {
+        places = places.filter(place => Boolean(place.isVillage) === (layer === 'villages'));
+        rowSpacing = layer === 'cities' ? atlasCitySpacing : atlasVillageSpacing;
+      }
+      const { labels: measuredPlaces } = measureLabels(places, cityFontSize, posterFontScale);
+      const count = layer === 'cities' ? 4 : Math.max(1, Math.floor(height / rowSpacing + 1e-8));
       const firstRowY = top + (height - (count - 1) * rowSpacing) / (2 * view.scale);
       const groups = Array.from({ length: count }, () => []);
       measuredPlaces.forEach((place, index) => groups[index % count].push(place));
@@ -180,7 +193,7 @@
         const track = Array.from({ length: count }, (_, pass) => staggeredGroups[(index + count - pass) % count]).flat();
         const labels = track.map((place) => {
           const label = { ...place, x: length };
-          length += place.width + baseRowHeight * 0.3;
+          length += place.width + baseRowHeight * (layer ? 0.52 : 0.3);
           return label;
         });
 
@@ -200,18 +213,27 @@
       });
     }
 
+    function prepareMovement(region, movement) {
+      if (isAtlas) {
+        movement.rows = buildRows(region, 'villages');
+        movement.cityRows = buildRows(region, 'cities');
+      } else {
+        movement.rows = buildRows(region);
+      }
+    }
+
     function transformText() {
       const { x, y, scale } = view;
       ctx.transform(fontWidth / scale, 0, 0, 1 / scale, -x / scale, -y / scale);
       ctx.textBaseline = 'middle';
     }
 
-    function drawNames(path, rows, seconds, opacity, focus) {
+    function drawNames(path, rows, seconds, opacity, { fill = '#0c8955', focus } = {}) {
       if (opacity <= 0) return;
       ctx.save();
       ctx.clip(path);
       transformText();
-      ctx.fillStyle = focus ? makeSpotlight(focus) : '#0c8955';
+      ctx.fillStyle = focus ? makeSpotlight(focus) : fill;
 
       for (const row of rows) {
         const shift = (row.phase + row.speed * seconds) % row.length;
@@ -231,7 +253,11 @@
     }
 
     function createPosterScene() {
-      const posterRegions = regions.map((region) => ({ path: region.path, rows: buildRows(region) }));
+      const posterRegions = regions.map((region) => {
+        const movement = {};
+        prepareMovement(region, movement);
+        return { path: region.path, movement };
+      });
 
       function base(opacity) {
         if (opacity <= 0) return;
@@ -245,7 +271,10 @@
         if (opacity <= 0) return;
         ctx.save();
         transformMap(ctx);
-        for (const { path, rows } of posterRegions) drawNames(path, rows, seconds, opacity);
+        for (const { path, movement } of posterRegions) {
+          if (isAtlas) drawVariant(path, movement, seconds * 1000, opacity);
+          else drawNames(path, movement.rows, seconds, opacity);
+        }
         ctx.restore();
       }
 
@@ -291,10 +320,13 @@
 
     function drawVariant(path, movement, elapsed, opacity) {
       const seconds = elapsed / 1000;
-      if (isSpotlight) {
+      if (isAtlas) {
+        drawNames(path, movement.rows, seconds * 1.28, opacity * 0.63, { fill: '#3a9d77' });
+        drawNames(path, movement.cityRows, seconds * 0.65, opacity, { fill: '#104a35' });
+      } else if (isSpotlight) {
         const { x, y } = movement.pointer;
         const focus = { x: (view.x + x * view.scale) / fontWidth, y: view.y + y * view.scale, radius: spotlightRadius };
-        drawNames(path, movement.rows, seconds, opacity, focus);
+        drawNames(path, movement.rows, seconds, opacity, { focus });
       } else {
         drawNames(path, movement.rows, seconds, opacity);
       }
@@ -313,6 +345,16 @@
       ctx.fillStyle = '#000';
       ctx.fill(path);
       ctx.globalCompositeOperation = 'source-over';
+      if (isAtlas) {
+        ctx.save();
+        ctx.shadowColor = `rgb(24 79 56 / ${opacity * 0.26})`;
+        ctx.shadowBlur = 18 * view.ratio;
+        ctx.shadowOffsetY = 4 * view.ratio;
+        ctx.fillStyle = `rgb(236 250 242 / ${opacity * 0.86})`;
+        ctx.fill(path);
+        ctx.restore();
+      }
+
       const detailOpacity = isSpotlight ? 0.38 : 0;
       const geography = 1 - smoothProgress(lift) * (1 - detailOpacity);
       if (geography > 0) {
@@ -421,9 +463,9 @@
           progress: 0,
           lift: 0,
           pointer,
-          rows: buildRows(revealed),
           startedAt: performance.now(),
         };
+        prepareMovement(revealed, movement);
         movingRegions.set(revealed, movement);
       }
 
@@ -454,7 +496,7 @@
       posterTypography = getPosterTypography();
       canvas.width = mapLayer.width = Math.round(width * ratio);
       canvas.height = mapLayer.height = Math.round(height * ratio);
-      for (const [region, movement] of movingRegions) movement.rows = buildRows(region);
+      for (const [region, movement] of movingRegions) prepareMovement(region, movement);
       refreshMapLayer();
       if (isContinuous || !introComplete) {
         posterScene = createPosterScene();
