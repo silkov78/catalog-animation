@@ -174,7 +174,7 @@
       return typography;
     }
 
-    function buildTrack(region, layer, pointer) {
+    function buildTracks(region, layer, pointer) {
       const { left, right, top, bottom } = region.bounds;
       const height = (bottom - top) * view.scale;
       const { baseRowHeight, cityFontSize, atlasCitySpacing, atlasVillageSpacing } = posterTypography;
@@ -185,18 +185,20 @@
         rowSpacing = layer === 'cities' ? atlasCitySpacing : atlasVillageSpacing;
       }
       const cityLayer = layer === 'cities';
-      const edgeRows = layer === 'villages' ? 1 : 0;
-      const rowsThatFit = height / rowSpacing;
-      const count = Math.max(1, cityLayer ? Math.round(rowsThatFit) : Math.floor(rowsThatFit + 1e-8) + edgeRows);
+      const extraVillages = layer === 'villages' ? atlasVillagesByRegion[region.id] : undefined;
       if (cityLayer) {
         const districtCenters = atlasDistrictCenters[region.id].map(name => ({ name }));
         places = places.concat(districtCenters);
+      } else if (extraVillages) {
+        places = places.concat(extraVillages);
       }
       const fontScale = cityLayer ? posterFontScale * 0.8925 : posterFontScale;
-      const { labels: measuredPlaces } = measureLabels(places, cityFontSize, fontScale);
+      const { labels: measuredPlaces, inkHeight } = measureLabels(places, cityFontSize, fontScale);
+      if (extraVillages) rowSpacing = Math.max(inkHeight + 0.5, rowSpacing * 0.92);
+      const edgeRows = layer === 'villages' ? 1 : 0;
+      const rowsThatFit = height / rowSpacing;
+      const count = Math.max(1, cityLayer ? Math.round(rowsThatFit) : Math.floor(rowsThatFit + 1e-8) + edgeRows);
       const firstRowY = top + (height - (count - 1) * rowSpacing) / (2 * view.scale);
-      let routeLength = 0;
-      const edgePadding = Math.max(...measuredPlaces.map(label => label.width)) / 2 + 2;
       const rows = Array.from({ length: count }, (_, index) => {
         const mapY = firstRowY + index * rowSpacing / view.scale;
         let leftEdge = left;
@@ -207,11 +209,23 @@
 
         const visibleLeft = view.x + leftEdge * view.scale;
         const visibleRight = view.x + rightEdge * view.scale;
-        const segmentLength = visibleRight - visibleLeft + 2 * edgePadding;
-        const start = routeLength;
-        routeLength += segmentLength;
-        return { visibleLeft, visibleRight, y: view.y + mapY * view.scale, start, end: routeLength };
+        return { visibleLeft, visibleRight, y: view.y + mapY * view.scale };
       }).filter(Boolean);
+
+      const target = pointer ?? { x: (left + right) / 2, y: (top + bottom) / 2 };
+      // Minsk's single loop already staggers its city labels across neighboring rows.
+      if (cityLayer && region.id !== 'BYMI' && rows.length > 1) {
+        const firstRows = rows.filter((_, index) => index % 2 === 0);
+        const secondRows = rows.filter((_, index) => index % 2 !== 0).reverse();
+        const firstTowns = measuredPlaces.filter((_, index) => index % 2 === 0);
+        const secondTowns = measuredPlaces.filter((_, index) => index % 2 !== 0);
+        const anchor = region.id === 'BYHR' ? 0.22 : 0.76;
+        const staggeredTarget = { x: left + (right - left) * anchor, y: target.y + rowSpacing / view.scale };
+        return [
+          makeTrack(firstRows, firstTowns, baseRowHeight * 0.3, 16, target),
+          makeTrack(secondRows, secondTowns, baseRowHeight * 0.3, 20, staggeredTarget),
+        ];
+      }
 
       const towns = measuredPlaces.filter(label => !label.isVillage);
       const villages = measuredPlaces.filter(label => label.isVillage);
@@ -222,8 +236,21 @@
           ...villages.slice(Math.round(index * villagesPerTown), Math.round((index + 1) * villagesPerTown)),
         ])
         : villages;
+      const gapRatio = extraVillages ? 0.14 : layer === 'villages' ? 0.2 : 0.3;
+      const minGap = baseRowHeight * gapRatio;
+      return [makeTrack(rows, ordered, minGap, cityLayer ? 18 : 22.725, towns.length ? target : undefined)];
+    }
+
+    function makeTrack(rowPositions, ordered, minGap, speed, target) {
+      const edgePadding = Math.max(...ordered.map(label => label.width)) / 2 + 2;
+      let routeLength = 0;
+      const rows = rowPositions.map(row => {
+        const start = routeLength;
+        routeLength += row.visibleRight - row.visibleLeft + 2 * edgePadding;
+        return { ...row, start, end: routeLength };
+      });
+
       const inkWidth = ordered.reduce((total, label) => total + label.width, 0);
-      const minGap = layer === 'villages' ? baseRowHeight * 0.2 : baseRowHeight * 0.3;
       const gap = Math.max(minGap, (routeLength - inkWidth) / ordered.length);
       const length = Math.max(routeLength, inkWidth + gap * ordered.length);
       let offset = 0;
@@ -234,12 +261,11 @@
       });
 
       let phase = length * 0.37;
-      if (towns.length && rows.length) {
-        const target = pointer ?? { x: (left + right) / 2, y: (top + bottom) / 2 };
+      if (target && rows.length) {
         const { width, position } = labels[0];
         phase = regionalCenterPhase(rows, target, width) + edgePadding - position;
       }
-      return { rows, labels, length, phase, edgePadding, speed: cityLayer ? 18 : 22.725 };
+      return { rows, labels, length, phase, edgePadding, speed };
     }
 
     function regionalCenterPhase(rows, target, width) {
@@ -261,10 +287,10 @@
 
     function prepareMovement(region, movement) {
       if (isAtlas) {
-        movement.track = buildTrack(region, 'villages');
-        movement.cityTrack = buildTrack(region, 'cities');
+        [movement.track] = buildTracks(region, 'villages');
+        movement.cityTracks = buildTracks(region, 'cities');
       } else {
-        movement.track = buildTrack(region, undefined, movement.pointer);
+        [movement.track] = buildTracks(region, undefined, movement.pointer);
       }
     }
 
@@ -373,7 +399,9 @@
       const seconds = elapsed / 1000;
       if (isAtlas) {
         drawNames(path, movement.track, seconds * 1.28, opacity * 0.63, { fill: '#3a9d77' });
-        drawNames(path, movement.cityTrack, seconds * 0.65, opacity, { fill: '#104a35' });
+        for (const track of movement.cityTracks) {
+          drawNames(path, track, seconds * 0.65, opacity, { fill: '#104a35' });
+        }
       } else if (isSpotlight) {
         const { x, y } = movement.pointer;
         const focus = { x: (view.x + x * view.scale) / fontWidth, y: view.y + y * view.scale, radius: spotlightRadius };

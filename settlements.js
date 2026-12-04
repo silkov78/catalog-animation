@@ -26,17 +26,29 @@ const villageStems = {
   BYMA: ['Соловьин', 'Глин', 'Прутов', 'Слобод', 'Серебр', 'Берёзов', 'Васильков', 'Курган', 'Рожнов', 'Тихон', 'Снеж', 'Золот'],
 };
 
-const settlementsByRegion = Object.fromEntries(Object.entries(cityNames).map(([id, cities]) => {
-  const places = [
+const atlasVillageStems = {
+  BYMI: ['Долин', 'Сивк', 'Ветрен', 'Кленов', 'Орешк', 'Звонк', 'Мостов', 'Романов'],
+  BYVI: ['Лазор', 'Ельнов', 'Ольшан', 'Волков', 'Сухар', 'Сенов', 'Ржан', 'Леск'],
+  BYHO: ['Вересов', 'Яблон', 'Речн', 'Берестов', 'Ракитов', 'Светлин', 'Бобров', 'Кривин'],
+};
+
+function makeVillages(stems) {
+  const endings = ['о', 'ка', 'цы', 'ичи'];
+  return endings.flatMap((_, offset) => stems.map((stem, index) => {
+    const ending = endings[(offset + index * 3) % endings.length];
+    return { name: stem + ending, isVillage: true };
+  }));
+}
+
+const settlementsByRegion = Object.fromEntries(Object.entries(cityNames).map(([id, cities]) => [
+  id,
+  [
     { name: regionalCenters[id], isRegionalCenter: true },
     ...cities.map(name => ({ name })),
-  ];
-  const endings = ['о', 'ка', 'цы', 'ичи'];
-  endings.forEach((_, offset) => {
-    villageStems[id].forEach((stem, index) => {
-      const ending = endings[(offset + index * 3) % endings.length];
-      places.push({ name: stem + ending, isVillage: true });
-    });
-  });
-  return [id, places];
-}));
+    ...makeVillages(villageStems[id]),
+  ],
+]));
+
+const atlasVillagesByRegion = Object.fromEntries(
+  Object.entries(atlasVillageStems).map(([id, stems]) => [id, makeVillages(stems)]),
+);
