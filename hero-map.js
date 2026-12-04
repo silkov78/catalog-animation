@@ -17,6 +17,10 @@
   const isSpotlight = variant === 'spotlight' || isAtlasSpotlight;
   const isAtlas = variant === 'atlas' || isAtlasSpotlight;
   const usesAtlasPalette = isAtlas || document.body.dataset.mapPalette === 'atlas';
+  const hasVariedRowSpeeds = document.body.dataset.mapRowSpeeds === 'varied';
+  const rowSpeedScales = hasVariedRowSpeeds ? [1.095, 1, 1.14, 1.045] : [1];
+  const rowTempoScale = hasVariedRowSpeeds ? 0.8 : 1;
+  const averageRowSpeedScale = rowSpeedScales.reduce((total, scale) => total + scale, 0) / rowSpeedScales.length;
   // Additional atlas names checked against the GeoNames gazetteer for Belarus (CC BY 4.0).
   // https://download.geonames.org/export/dump/BY.zip
   const atlasDistrictCenters = {
@@ -260,10 +264,12 @@
       const edgePadding = Math.max(...ordered.map(label => label.width)) / 2 + 2;
       const travelPadding = edgePadding / edgeSpeed;
       let routeLength = 0;
-      const rows = rowPositions.map(row => {
+      const rows = rowPositions.map((row, index) => {
+        // Scales of at least one preserve the spacing between labels in every row.
+        const speedScale = rowSpeedScales[index % rowSpeedScales.length];
         const start = routeLength;
-        routeLength += row.visibleRight - row.visibleLeft + 2 * travelPadding;
-        return { ...row, start, end: routeLength };
+        routeLength += (row.visibleRight - row.visibleLeft + 2 * travelPadding) / speedScale;
+        return { ...row, start, end: routeLength, speedScale };
       });
 
       const inkWidth = ordered.reduce((total, label) => total + label.width, 0);
@@ -280,12 +286,12 @@
       let phase = length * 0.37;
       if (target && rows.length) {
         const { width, position } = labels[0];
-        phase = regionalCenterPhase(rows, target, width) + travelPadding - position;
+        phase = regionalCenterPhase(rows, target, width, travelPadding) - position;
       }
-      return { rows, labels, length, phase, edgePadding, travelPadding, speed, density: inkWidth / length };
+      return { rows, labels, length, phase, edgePadding, travelPadding, speed: speed * rowTempoScale / averageRowSpeedScale, density: inkWidth / length };
     }
 
-    function regionalCenterPhase(rows, target, width) {
+    function regionalCenterPhase(rows, target, width, travelPadding) {
       const targetX = view.x + target.x * view.scale;
       const targetY = view.y + target.y * view.scale;
       const halfWidth = width / 2;
@@ -299,7 +305,7 @@
         const distance = Math.hypot(x - targetX, row.y - targetY) + clippedWidth * 2;
         if (!best || distance < best.distance) best = { row, x, distance };
       }
-      return best.row.start + best.x - best.row.visibleLeft;
+      return best.row.start + (best.x - best.row.visibleLeft + travelPadding) / best.row.speedScale;
     }
 
     function prepareMovement(region, movement) {
@@ -336,7 +342,7 @@
         const position = (label.position + travel + length) % length;
         const row = rows.find(row => position < row.end);
         if (!row) continue;
-        let center = row.visibleLeft + position - row.start - travelPadding;
+        let center = row.visibleLeft + (position - row.start) * row.speedScale - travelPadding;
         if (travelPadding < edgePadding) {
           // Speed up smoothly outside the row. At each end the entire word is offscreen.
           const edge = Math.max(row.visibleLeft, Math.min(center, row.visibleRight));
