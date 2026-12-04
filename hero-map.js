@@ -13,9 +13,10 @@
   const isContinuous = document.body.dataset.mapDisplay === 'continuous';
   const posterMotion = (introEffect || isContinuous) && matchMedia('(prefers-reduced-motion: no-preference)');
   const continuousFadeDuration = 900;
-  const isSpotlight = variant === 'spotlight';
-  const isAtlas = variant === 'atlas';
-  const usesAtlasPalette = isAtlas || document.body.dataset.mapPage === 'cursor-1';
+  const isAtlasSpotlight = variant === 'atlas-spotlight';
+  const isSpotlight = variant === 'spotlight' || isAtlasSpotlight;
+  const isAtlas = variant === 'atlas' || isAtlasSpotlight;
+  const usesAtlasPalette = isAtlas || document.body.dataset.mapPalette === 'atlas';
   // Additional atlas names checked against the GeoNames gazetteer for Belarus (CC BY 4.0).
   // https://download.geonames.org/export/dump/BY.zip
   const atlasDistrictCenters = {
@@ -379,8 +380,7 @@
         ctx.save();
         transformMap(ctx);
         for (const { path, movement } of posterRegions) {
-          if (isAtlas) drawVariant(path, movement, seconds * 1000, opacity);
-          else drawNames(path, movement.track, seconds, opacity);
+          drawVariant(path, movement, seconds * 1000, opacity);
         }
         ctx.restore();
       }
@@ -427,17 +427,18 @@
 
     function drawVariant(path, movement, elapsed, opacity) {
       const seconds = elapsed / 1000;
-      if (isAtlas) {
-        drawNames(path, movement.track, seconds * 1.28, opacity);
-        for (const track of movement.cityTracks) {
-          drawNames(path, track, seconds * 0.65, opacity);
-        }
-      } else if (isSpotlight) {
+      let focus;
+      if (isSpotlight && movement.pointer) {
         const { x, y } = movement.pointer;
-        const focus = { x: (view.x + x * view.scale) / fontWidth, y: view.y + y * view.scale, radius: spotlightRadius };
-        drawNames(path, movement.track, seconds, opacity, focus);
+        focus = { x: (view.x + x * view.scale) / fontWidth, y: view.y + y * view.scale, radius: spotlightRadius };
+      }
+      if (isAtlas) {
+        drawNames(path, movement.track, seconds * 1.28, opacity, focus);
+        for (const track of movement.cityTracks) {
+          drawNames(path, track, seconds * 0.65, opacity, focus);
+        }
       } else {
-        drawNames(path, movement.track, seconds, opacity);
+        drawNames(path, movement.track, seconds, opacity, focus);
       }
     }
 
@@ -454,7 +455,7 @@
       ctx.fillStyle = '#000';
       ctx.fill(path);
       ctx.globalCompositeOperation = 'source-over';
-      if (isAtlas) {
+      if (isAtlas && !isSpotlight) {
         ctx.save();
         ctx.shadowColor = `rgb(24 79 56 / ${opacity * 0.26})`;
         ctx.shadowBlur = 18 * view.ratio;
