@@ -160,7 +160,8 @@
           const villages = settlementsByRegion[id].filter(({ isVillage }) => isVillage);
           const { inkHeight: villageInkHeight } = measureLabels(villages, cityFontSize);
           const gap = Math.max(0, baseRowHeight - villageInkHeight);
-          metrics.atlasVillageSpacing = baseRowHeight - gap * (1 - 0.75 ** 3);
+          const villageSpacing = baseRowHeight - gap * (1 - 0.75 ** 3);
+          metrics.atlasVillageSpacing = Math.max(villageInkHeight + 1, villageSpacing * 0.84);
           const cityCount = settlementsByRegion[id].length - villages.length;
           metrics.atlasCitySpacing = height / (cityCount + 1);
         }
@@ -182,12 +183,15 @@
         rowSpacing = layer === 'cities' ? atlasCitySpacing : atlasVillageSpacing;
       }
       const cityLayer = layer === 'cities';
-      const count = cityLayer ? places.length : Math.max(1, Math.floor(height / rowSpacing + 1e-8));
+      const edgeRows = layer === 'villages' ? 1 : 0;
+      const rowsThatFit = height / rowSpacing;
+      const count = Math.max(1, cityLayer ? Math.round(rowsThatFit) : Math.floor(rowsThatFit + 1e-8) + edgeRows);
       if (cityLayer) {
         const districtCenters = atlasDistrictCenters[region.id].map(name => ({ name, size: 0.80 }));
         places = places.concat(districtCenters);
       }
-      const { labels: measuredPlaces } = measureLabels(places, cityFontSize, posterFontScale);
+      const fontScale = cityLayer ? posterFontScale * 0.8925 : posterFontScale;
+      const { labels: measuredPlaces } = measureLabels(places, cityFontSize, fontScale);
       const firstRowY = top + (height - (count - 1) * rowSpacing) / (2 * view.scale);
       const groups = Array.from({ length: count }, () => []);
       measuredPlaces.forEach((place, index) => groups[index % count].push(place));
@@ -207,9 +211,8 @@
         while (visibleRight > visibleLeft && !ctx.isPointInPath(region.path, visibleRight, mapY)) visibleRight -= 3;
         let length = 0;
         const track = Array.from({ length: count }, (_, pass) => staggeredGroups[(index + count - pass) % count]).flat();
-        // A city begins entering from the left as the preceding city exits on the right.
-        const gap = cityLayer ? Math.max(0, (visibleRight - visibleLeft) * view.scale - 8)
-          : baseRowHeight * (layer ? 0.52 : 0.3);
+        const gap = cityLayer ? Math.max(5, (visibleRight - visibleLeft) * view.scale * 0.18)
+          : baseRowHeight * (layer === 'villages' ? 0.2 : 0.3);
         const labels = track.map((place) => {
           const label = { ...place, x: length };
           length += place.width + gap;
