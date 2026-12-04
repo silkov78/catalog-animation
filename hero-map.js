@@ -33,6 +33,7 @@
   const spotlightRadius = 84;
   const canHover = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
   const regions = Object.entries(belarusGeometry.regions).map(([id, outline]) => ({ id, path: new Path2D(outline) }));
+  const atlasVillageReference = regions.find(({ id }) => id === 'BYBR');
   const posterReferences = regions.filter(({ id }) => id === 'BYMA' || id === 'BYVI');
   const countryPath = new Path2D();
   regions.forEach(({ path }) => countryPath.addPath(path));
@@ -76,6 +77,7 @@
 
     let view;
     let posterTypography;
+    let atlasVillageDensity;
     let activeRegion;
     let animationFrame;
     let lastFrameTime;
@@ -193,7 +195,6 @@
       }
       const cityLayer = layer === 'cities';
       const extraVillages = layer === 'villages' ? atlasVillagesByRegion[region.id] : undefined;
-      const denseVillageLayer = extraVillages && (region.id === 'BYHR' || region.id === 'BYMI');
       if (cityLayer) {
         const districtCenters = atlasDistrictCenters[region.id].map(name => ({ name }));
         places = places.concat(districtCenters);
@@ -201,12 +202,7 @@
         places = places.concat(extraVillages);
       }
       const fontScale = cityLayer ? posterFontScale * 0.8925 : posterFontScale;
-      const { labels: measuredPlaces, inkHeight } = measureLabels(places, cityFontSize, fontScale);
-      if (denseVillageLayer) {
-        rowSpacing = Math.max(inkHeight + 0.5, rowSpacing * 0.86);
-      } else if (extraVillages) {
-        rowSpacing = Math.max(inkHeight + 0.5, rowSpacing * 0.92);
-      }
+      const { labels: measuredPlaces } = measureLabels(places, cityFontSize, fontScale);
       const edgeRows = layer === 'villages' ? 1 : 0;
       const rowsThatFit = height / rowSpacing;
       const count = Math.max(1, cityLayer ? Math.round(rowsThatFit) : Math.floor(rowsThatFit + 1e-8) + edgeRows);
@@ -236,8 +232,8 @@
         const anchor = region.id === 'BYHR' ? 0.22 : 0.76;
         const staggeredTarget = { x: left + (right - left) * anchor, y: target.y + rowSpacing / view.scale };
         return [
-          makeTrack(firstRows, firstTowns, cityMinGap, 16, target, cityEdgeSpeed),
-          makeTrack(secondRows, secondTowns, cityMinGap, 20, staggeredTarget, cityEdgeSpeed),
+          makeTrack(firstRows, firstTowns, cityMinGap, 16, { target, edgeSpeed: cityEdgeSpeed }),
+          makeTrack(secondRows, secondTowns, cityMinGap, 20, { target: staggeredTarget, edgeSpeed: cityEdgeSpeed }),
         ];
       }
 
@@ -250,17 +246,17 @@
           ...villages.slice(Math.round(index * villagesPerTown), Math.round((index + 1) * villagesPerTown)),
         ])
         : villages;
-      const villageGapRatio = denseVillageLayer ? 0.1 : extraVillages ? 0.14 : 0.2;
-      const gapRatio = layer === 'villages' ? villageGapRatio : 0.3;
-      const minGap = cityLayer ? cityMinGap : baseRowHeight * gapRatio;
-      const track = makeTrack(
-        rows, ordered, minGap, cityLayer ? 18 : 22.725, towns.length ? target : undefined, cityLayer ? cityEdgeSpeed : 1,
-      );
-      if (denseVillageLayer) track.edgeFade = 8;
-      return [track];
+      const villageDensity = layer === 'villages' && region !== atlasVillageReference ? atlasVillageDensity : undefined;
+      const villageMinGap = villageDensity ? 0.12 : 0.2;
+      const minGap = cityLayer ? cityMinGap : baseRowHeight * (layer === 'villages' ? villageMinGap : 0.3);
+      return [makeTrack(rows, ordered, minGap, cityLayer ? 18 : 22.725, {
+        target: towns.length ? target : undefined,
+        edgeSpeed: cityLayer ? cityEdgeSpeed : 1,
+        density: villageDensity,
+      })];
     }
 
-    function makeTrack(rowPositions, ordered, minGap, speed, target, edgeSpeed = 1) {
+    function makeTrack(rowPositions, ordered, minGap, speed, { target, edgeSpeed = 1, density = 1 } = {}) {
       const edgePadding = Math.max(...ordered.map(label => label.width)) / 2 + 2;
       const travelPadding = edgePadding / edgeSpeed;
       let routeLength = 0;
@@ -271,8 +267,9 @@
       });
 
       const inkWidth = ordered.reduce((total, label) => total + label.width, 0);
-      const gap = Math.max(minGap, (routeLength - inkWidth) / ordered.length);
-      const length = Math.max(routeLength, inkWidth + gap * ordered.length);
+      // Text coverage over a full loop depends on total label width relative to the loop length.
+      const length = Math.max(routeLength, inkWidth + minGap * ordered.length, inkWidth / density);
+      const gap = (length - inkWidth) / ordered.length;
       let offset = 0;
       const labels = ordered.map(label => {
         const position = offset + label.width / 2;
@@ -285,7 +282,7 @@
         const { width, position } = labels[0];
         phase = regionalCenterPhase(rows, target, width) + travelPadding - position;
       }
-      return { rows, labels, length, phase, edgePadding, travelPadding, speed };
+      return { rows, labels, length, phase, edgePadding, travelPadding, speed, density: inkWidth / length };
     }
 
     function regionalCenterPhase(rows, target, width) {
@@ -331,7 +328,7 @@
       const cityFill = focus ? makeSpotlight(focus, cityColor) : cityColor;
       const villageFill = focus ? makeSpotlight(focus, ruralColor) : ruralColor;
 
-      const { rows, labels, length, phase, edgePadding, travelPadding, speed, edgeFade = 24 } = track;
+      const { rows, labels, length, phase, edgePadding, travelPadding, speed } = track;
       const travel = (phase + speed * seconds) % length;
       for (const label of labels) {
         // Each label has one position on the loop. The padding lets it leave one row
@@ -350,7 +347,7 @@
         const visibleWidth = Math.min(row.visibleRight, x + label.width) - Math.max(row.visibleLeft, x);
         if (visibleWidth <= 0) continue;
 
-        const edgeOpacity = Math.min(1, visibleWidth / Math.min(label.width, edgeFade));
+        const edgeOpacity = Math.min(1, visibleWidth / Math.min(label.width, 24));
         ctx.globalAlpha = opacity * edgeOpacity * (label.isVillage ? villageOpacity : 1);
         ctx.font = label.font;
         ctx.fillStyle = label.isVillage ? villageFill : cityFill;
@@ -604,6 +601,10 @@
       const scale = Math.min((width - 2 * padding) / mapWidth, (height - 2 * padding) / mapHeight);
       view = { ratio, scale, x: (width - mapWidth * scale) / 2, y: (height - mapHeight * scale) / 2 };
       posterTypography = getPosterTypography();
+      if (isAtlas) {
+        const [referenceTrack] = buildTracks(atlasVillageReference, 'villages');
+        atlasVillageDensity = referenceTrack.density;
+      }
       canvas.width = mapLayer.width = Math.round(width * ratio);
       canvas.height = mapLayer.height = Math.round(height * ratio);
       for (const [region, movement] of movingRegions) prepareMovement(region, movement);
