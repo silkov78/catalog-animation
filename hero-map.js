@@ -2,6 +2,7 @@
   const mapWidth = 1000;
   const mapHeight = 871;
   const fontWidth = 1.12;
+  const villageColor = '#5b8d78';
   const hoverDuration = 320;
   const variant = document.body.dataset.mapVariant;
   const introName = document.body.dataset.mapIntro;
@@ -136,14 +137,15 @@
       let descent = 0;
       ctx.save();
       ctx.textBaseline = 'middle';
-      const labels = places.map(({ name, size, isVillage }) => {
-        const fontSize = (isVillage ? villageFontSize : cityFontSize * size) * sizeScale;
+      const labels = places.map(({ name, isRegionalCenter, isVillage }) => {
+        const cityScale = isRegionalCenter ? 0.90 : 0.80;
+        const fontSize = (isVillage ? villageFontSize : cityFontSize * cityScale) * sizeScale;
         const font = `900 ${fontSize}px "Arial Black", Arial, sans-serif`;
         ctx.font = font;
         const metrics = ctx.measureText(name);
         ascent = Math.max(ascent, metrics.actualBoundingBoxAscent);
         descent = Math.max(descent, metrics.actualBoundingBoxDescent);
-        return { name, font, width: metrics.width * fontWidth };
+        return { name, font, width: metrics.width * fontWidth, isVillage };
       });
       ctx.restore();
       return { labels, inkHeight: ascent + descent };
@@ -187,7 +189,7 @@
       const rowsThatFit = height / rowSpacing;
       const count = Math.max(1, cityLayer ? Math.round(rowsThatFit) : Math.floor(rowsThatFit + 1e-8) + edgeRows);
       if (cityLayer) {
-        const districtCenters = atlasDistrictCenters[region.id].map(name => ({ name, size: 0.80 }));
+        const districtCenters = atlasDistrictCenters[region.id].map(name => ({ name }));
         places = places.concat(districtCenters);
       }
       const fontScale = cityLayer ? posterFontScale * 0.8925 : posterFontScale;
@@ -256,22 +258,24 @@
       ctx.textBaseline = 'middle';
     }
 
-    function drawNames(path, rows, seconds, opacity, { fill = '#0c8955', focus } = {}) {
+    function drawNames(path, rows, seconds, opacity, { fill, focus } = {}) {
       if (opacity <= 0) return;
       ctx.save();
       ctx.clip(path);
       transformText();
-      ctx.fillStyle = focus ? makeSpotlight(focus) : fill;
+      const cityFill = focus ? makeSpotlight(focus, '#08734a') : fill ?? '#0c8955';
+      const villageFill = focus ? makeSpotlight(focus, villageColor) : fill ?? villageColor;
 
       for (const row of rows) {
         const shift = (row.phase + row.speed * seconds) % row.length;
         for (let start = row.left + shift - row.length; start < row.right; start += row.length) {
-          for (const { name, font, width, x } of row.labels) {
+          for (const { name, font, width, x, isVillage } of row.labels) {
             const labelX = start + x;
             if (labelX + width < row.left || labelX > row.right) continue;
             const visibleWidth = Math.min(row.visibleRight, labelX + width) - Math.max(row.visibleLeft, labelX);
             ctx.globalAlpha = opacity * Math.max(0, Math.min(1, visibleWidth / Math.min(width, 24)));
             ctx.font = font;
+            ctx.fillStyle = isVillage ? villageFill : cityFill;
             ctx.fillText(name, labelX / fontWidth, row.y);
           }
         }
@@ -338,11 +342,11 @@
       animationFrame = requestAnimationFrame(animate);
     }
 
-    function makeSpotlight({ x, y, radius }) {
+    function makeSpotlight({ x, y, radius }, color) {
       const mask = ctx.createRadialGradient(x, y, radius * 0.18, x, y, radius);
-      mask.addColorStop(0, '#08734a');
-      mask.addColorStop(0.55, '#08734acc');
-      mask.addColorStop(1, '#08734a00');
+      mask.addColorStop(0, color);
+      mask.addColorStop(0.55, color + 'cc');
+      mask.addColorStop(1, color + '00');
       return mask;
     }
 
