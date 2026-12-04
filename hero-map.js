@@ -3,6 +3,8 @@
   const mapHeight = 871;
   const fontWidth = 1.12;
   const villageColor = '#418d65';
+  const atlasCityColor = '#104a35';
+  const atlasVillageColor = '#3a9d77';
   const hoverDuration = 320;
   const variant = document.body.dataset.mapVariant;
   const introName = document.body.dataset.mapIntro;
@@ -13,6 +15,7 @@
   const continuousFadeDuration = 900;
   const isSpotlight = variant === 'spotlight';
   const isAtlas = variant === 'atlas';
+  const usesAtlasPalette = isAtlas || document.body.dataset.mapPage === 'cursor-1';
   // Additional atlas names checked against the GeoNames gazetteer for Belarus (CC BY 4.0).
   // https://download.geonames.org/export/dump/BY.zip
   const atlasDistrictCenters = {
@@ -20,7 +23,10 @@
     BYVI: ['Докшицы', 'Чашники', 'Миоры', 'Шарковщина', 'Верхнедвинск', 'Россоны', 'Шумилино', 'Сенно'],
     BYHO: ['Брагин', 'Буда-Кошелёво', 'Ветка', 'Ельск', 'Лельчицы', 'Лоев', 'Наровля', 'Петриков'],
     BYHR: ['Дятлово', 'Ивье', 'Кореличи', 'Свислочь', 'Щучин', 'Зельва', 'Островец', 'Большая Берестовица'],
-    BYMI: ['Воложин', 'Клецк', 'Копыль', 'Крупки', 'Логойск', 'Любань', 'Мядель', 'Несвиж'],
+    BYMI: [
+      'Воложин', 'Клецк', 'Копыль', 'Крупки', 'Логойск', 'Любань', 'Мядель', 'Несвиж',
+      'Березино', 'Смолевичи', 'Старые Дороги', 'Столбцы', 'Узда', 'Червень',
+    ],
     BYMA: ['Белыничи', 'Глуск', 'Дрибин', 'Кировск', 'Климовичи', 'Кличев', 'Мстиславль', 'Славгород'],
   };
   const spotlightRadius = 84;
@@ -186,6 +192,7 @@
       }
       const cityLayer = layer === 'cities';
       const extraVillages = layer === 'villages' ? atlasVillagesByRegion[region.id] : undefined;
+      const denseVillageLayer = extraVillages && (region.id === 'BYHR' || region.id === 'BYMI');
       if (cityLayer) {
         const districtCenters = atlasDistrictCenters[region.id].map(name => ({ name }));
         places = places.concat(districtCenters);
@@ -194,7 +201,11 @@
       }
       const fontScale = cityLayer ? posterFontScale * 0.8925 : posterFontScale;
       const { labels: measuredPlaces, inkHeight } = measureLabels(places, cityFontSize, fontScale);
-      if (extraVillages) rowSpacing = Math.max(inkHeight + 0.5, rowSpacing * 0.92);
+      if (denseVillageLayer) {
+        rowSpacing = Math.max(inkHeight + 0.5, rowSpacing * 0.86);
+      } else if (extraVillages) {
+        rowSpacing = Math.max(inkHeight + 0.5, rowSpacing * 0.92);
+      }
       const edgeRows = layer === 'villages' ? 1 : 0;
       const rowsThatFit = height / rowSpacing;
       const count = Math.max(1, cityLayer ? Math.round(rowsThatFit) : Math.floor(rowsThatFit + 1e-8) + edgeRows);
@@ -213,6 +224,8 @@
       }).filter(Boolean);
 
       const target = pointer ?? { x: (left + right) / 2, y: (top + bottom) / 2 };
+      const cityMinGap = baseRowHeight * 0.22;
+      const cityEdgeSpeed = region.id === 'BYMI' ? 1.65 : 2;
       // Minsk's single loop already staggers its city labels across neighboring rows.
       if (cityLayer && region.id !== 'BYMI' && rows.length > 1) {
         const firstRows = rows.filter((_, index) => index % 2 === 0);
@@ -222,8 +235,8 @@
         const anchor = region.id === 'BYHR' ? 0.22 : 0.76;
         const staggeredTarget = { x: left + (right - left) * anchor, y: target.y + rowSpacing / view.scale };
         return [
-          makeTrack(firstRows, firstTowns, baseRowHeight * 0.3, 16, target),
-          makeTrack(secondRows, secondTowns, baseRowHeight * 0.3, 20, staggeredTarget),
+          makeTrack(firstRows, firstTowns, cityMinGap, 16, target, cityEdgeSpeed),
+          makeTrack(secondRows, secondTowns, cityMinGap, 20, staggeredTarget, cityEdgeSpeed),
         ];
       }
 
@@ -236,17 +249,23 @@
           ...villages.slice(Math.round(index * villagesPerTown), Math.round((index + 1) * villagesPerTown)),
         ])
         : villages;
-      const gapRatio = extraVillages ? 0.14 : layer === 'villages' ? 0.2 : 0.3;
-      const minGap = baseRowHeight * gapRatio;
-      return [makeTrack(rows, ordered, minGap, cityLayer ? 18 : 22.725, towns.length ? target : undefined)];
+      const villageGapRatio = denseVillageLayer ? 0.1 : extraVillages ? 0.14 : 0.2;
+      const gapRatio = layer === 'villages' ? villageGapRatio : 0.3;
+      const minGap = cityLayer ? cityMinGap : baseRowHeight * gapRatio;
+      const track = makeTrack(
+        rows, ordered, minGap, cityLayer ? 18 : 22.725, towns.length ? target : undefined, cityLayer ? cityEdgeSpeed : 1,
+      );
+      if (denseVillageLayer) track.edgeFade = 8;
+      return [track];
     }
 
-    function makeTrack(rowPositions, ordered, minGap, speed, target) {
+    function makeTrack(rowPositions, ordered, minGap, speed, target, edgeSpeed = 1) {
       const edgePadding = Math.max(...ordered.map(label => label.width)) / 2 + 2;
+      const travelPadding = edgePadding / edgeSpeed;
       let routeLength = 0;
       const rows = rowPositions.map(row => {
         const start = routeLength;
-        routeLength += row.visibleRight - row.visibleLeft + 2 * edgePadding;
+        routeLength += row.visibleRight - row.visibleLeft + 2 * travelPadding;
         return { ...row, start, end: routeLength };
       });
 
@@ -263,9 +282,9 @@
       let phase = length * 0.37;
       if (target && rows.length) {
         const { width, position } = labels[0];
-        phase = regionalCenterPhase(rows, target, width) + edgePadding - position;
+        phase = regionalCenterPhase(rows, target, width) + travelPadding - position;
       }
-      return { rows, labels, length, phase, edgePadding, speed };
+      return { rows, labels, length, phase, edgePadding, travelPadding, speed };
     }
 
     function regionalCenterPhase(rows, target, width) {
@@ -300,15 +319,18 @@
       ctx.textBaseline = 'middle';
     }
 
-    function drawNames(path, track, seconds, opacity, { fill, focus } = {}) {
+    function drawNames(path, track, seconds, opacity, focus) {
       if (opacity <= 0) return;
       ctx.save();
       ctx.clip(path);
       transformText();
-      const cityFill = focus ? makeSpotlight(focus, '#08734a') : fill ?? '#0c8955';
-      const villageFill = focus ? makeSpotlight(focus, villageColor) : fill ?? villageColor;
+      const cityColor = usesAtlasPalette ? atlasCityColor : focus ? '#08734a' : '#0c8955';
+      const ruralColor = usesAtlasPalette ? atlasVillageColor : villageColor;
+      const villageOpacity = usesAtlasPalette ? 0.63 : 1;
+      const cityFill = focus ? makeSpotlight(focus, cityColor) : cityColor;
+      const villageFill = focus ? makeSpotlight(focus, ruralColor) : ruralColor;
 
-      const { rows, labels, length, phase, edgePadding, speed } = track;
+      const { rows, labels, length, phase, edgePadding, travelPadding, speed, edgeFade = 24 } = track;
       const travel = (phase + speed * seconds) % length;
       for (const label of labels) {
         // Each label has one position on the loop. The padding lets it leave one row
@@ -316,11 +338,19 @@
         const position = (label.position + travel + length) % length;
         const row = rows.find(row => position < row.end);
         if (!row) continue;
-        const x = row.visibleLeft + position - row.start - edgePadding - label.width / 2;
+        let center = row.visibleLeft + position - row.start - travelPadding;
+        if (travelPadding < edgePadding) {
+          // Speed up smoothly outside the row. At each end the entire word is offscreen.
+          const edge = Math.max(row.visibleLeft, Math.min(center, row.visibleRight));
+          const outside = (center - edge) / travelPadding;
+          center += Math.sign(outside) * outside ** 2 * (edgePadding - travelPadding);
+        }
+        const x = center - label.width / 2;
         const visibleWidth = Math.min(row.visibleRight, x + label.width) - Math.max(row.visibleLeft, x);
         if (visibleWidth <= 0) continue;
 
-        ctx.globalAlpha = opacity * Math.min(1, visibleWidth / Math.min(label.width, 24));
+        const edgeOpacity = Math.min(1, visibleWidth / Math.min(label.width, edgeFade));
+        ctx.globalAlpha = opacity * edgeOpacity * (label.isVillage ? villageOpacity : 1);
         ctx.font = label.font;
         ctx.fillStyle = label.isVillage ? villageFill : cityFill;
         ctx.fillText(label.name, x / fontWidth, row.y);
@@ -398,14 +428,14 @@
     function drawVariant(path, movement, elapsed, opacity) {
       const seconds = elapsed / 1000;
       if (isAtlas) {
-        drawNames(path, movement.track, seconds * 1.28, opacity * 0.63, { fill: '#3a9d77' });
+        drawNames(path, movement.track, seconds * 1.28, opacity);
         for (const track of movement.cityTracks) {
-          drawNames(path, track, seconds * 0.65, opacity, { fill: '#104a35' });
+          drawNames(path, track, seconds * 0.65, opacity);
         }
       } else if (isSpotlight) {
         const { x, y } = movement.pointer;
         const focus = { x: (view.x + x * view.scale) / fontWidth, y: view.y + y * view.scale, radius: spotlightRadius };
-        drawNames(path, movement.track, seconds, opacity, { focus });
+        drawNames(path, movement.track, seconds, opacity, focus);
       } else {
         drawNames(path, movement.track, seconds, opacity);
       }
