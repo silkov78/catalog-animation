@@ -12,6 +12,16 @@
   const continuousFadeDuration = 900;
   const isSpotlight = variant === 'spotlight';
   const isAtlas = variant === 'atlas';
+  // Additional atlas names checked against the GeoNames gazetteer for Belarus (CC BY 4.0).
+  // https://download.geonames.org/export/dump/BY.zip
+  const atlasDistrictCenters = {
+    BYBR: ['Каменец', 'Дрогичин', 'Иваново', 'Ляховичи', 'Ганцевичи', 'Столин', 'Жабинка', 'Малорита'],
+    BYVI: ['Докшицы', 'Чашники', 'Миоры', 'Шарковщина', 'Верхнедвинск', 'Россоны', 'Шумилино', 'Сенно'],
+    BYHO: ['Брагин', 'Буда-Кошелёво', 'Ветка', 'Ельск', 'Лельчицы', 'Лоев', 'Наровля', 'Петриков'],
+    BYHR: ['Дятлово', 'Ивье', 'Кореличи', 'Свислочь', 'Щучин', 'Зельва', 'Островец', 'Большая Берестовица'],
+    BYMI: ['Воложин', 'Клецк', 'Копыль', 'Крупки', 'Логойск', 'Любань', 'Мядель', 'Несвиж'],
+    BYMA: ['Белыничи', 'Глуск', 'Дрибин', 'Кировск', 'Климовичи', 'Кличев', 'Мстиславль', 'Славгород'],
+  };
   const spotlightRadius = 84;
   const canHover = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
   const regions = Object.entries(belarusGeometry.regions).map(([id, outline]) => ({ id, path: new Path2D(outline) }));
@@ -151,7 +161,8 @@
           const { inkHeight: villageInkHeight } = measureLabels(villages, cityFontSize);
           const gap = Math.max(0, baseRowHeight - villageInkHeight);
           metrics.atlasVillageSpacing = baseRowHeight - gap * (1 - 0.75 ** 3);
-          metrics.atlasCitySpacing = height / 5;
+          const cityCount = settlementsByRegion[id].length - villages.length;
+          metrics.atlasCitySpacing = height / (cityCount + 1);
         }
         return metrics;
       });
@@ -170,13 +181,19 @@
         places = places.filter(place => Boolean(place.isVillage) === (layer === 'villages'));
         rowSpacing = layer === 'cities' ? atlasCitySpacing : atlasVillageSpacing;
       }
+      const cityLayer = layer === 'cities';
+      const count = cityLayer ? places.length : Math.max(1, Math.floor(height / rowSpacing + 1e-8));
+      if (cityLayer) {
+        const districtCenters = atlasDistrictCenters[region.id].map(name => ({ name, size: 0.80 }));
+        places = places.concat(districtCenters);
+      }
       const { labels: measuredPlaces } = measureLabels(places, cityFontSize, posterFontScale);
-      const count = layer === 'cities' ? 4 : Math.max(1, Math.floor(height / rowSpacing + 1e-8));
       const firstRowY = top + (height - (count - 1) * rowSpacing) / (2 * view.scale);
       const groups = Array.from({ length: count }, () => []);
       measuredPlaces.forEach((place, index) => groups[index % count].push(place));
 
       const staggeredGroups = groups.map((group, index) => {
+        if (cityLayer) return group;
         const shift = index % 2 * (1 + Math.floor(index / 2) % 3) % group.length;
         const split = group.length - shift;
         return [...group.slice(split), ...group.slice(0, split)];
@@ -189,16 +206,24 @@
         let visibleRight = right;
         while (visibleRight > visibleLeft && !ctx.isPointInPath(region.path, visibleRight, mapY)) visibleRight -= 3;
         let length = 0;
-        // Each pass brings the previous track's group into this row.
         const track = Array.from({ length: count }, (_, pass) => staggeredGroups[(index + count - pass) % count]).flat();
+        // A city begins entering from the left as the preceding city exits on the right.
+        const gap = cityLayer ? Math.max(0, (visibleRight - visibleLeft) * view.scale - 8)
+          : baseRowHeight * (layer ? 0.52 : 0.3);
         const labels = track.map((place) => {
           const label = { ...place, x: length };
-          length += place.width + baseRowHeight * (layer ? 0.52 : 0.3);
+          length += place.width + gap;
           return label;
         });
 
         const stagger = (index * 37 % 97) / 97;
-        const startX = visibleLeft + (visibleRight - visibleLeft) * stagger * 0.42;
+        let startX = visibleLeft + (visibleRight - visibleLeft) * stagger * 0.42;
+        if (cityLayer) {
+          const alignment = (index % 2 === 0 ? 0.10 : 0.72) + stagger * 0.18;
+          const labelCenter = visibleLeft + (visibleRight - visibleLeft) * alignment;
+          startX = labelCenter - labels[0].width / (2 * view.scale);
+        }
+        const offset = (startX - left) * view.scale + (cityLayer ? 0 : 4);
         return {
           labels,
           length,
@@ -207,8 +232,8 @@
           visibleLeft: view.x + visibleLeft * view.scale,
           visibleRight: view.x + visibleRight * view.scale,
           y: view.y + mapY * view.scale,
-          phase: ((startX - left) * view.scale + 4) % length,
-          speed: (20 + index % 4 * 3.5) * 0.9,
+          phase: (offset % length + length) % length,
+          speed: cityLayer ? 18 : (20 + index % 4 * 3.5) * 0.9,
         };
       });
     }
