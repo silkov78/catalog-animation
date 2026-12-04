@@ -174,7 +174,7 @@
       return typography;
     }
 
-    function buildRows(region, layer) {
+    function buildRows(region, layer, pointer) {
       const { left, right, top, bottom } = region.bounds;
       const height = (bottom - top) * view.scale;
       const { baseRowHeight, cityFontSize, atlasCitySpacing, atlasVillageSpacing } = posterTypography;
@@ -205,7 +205,7 @@
         return [...group.slice(split), ...group.slice(0, split)];
       });
 
-      return Array.from({ length: count }, (_, index) => {
+      const rows = Array.from({ length: count }, (_, index) => {
         const mapY = firstRowY + index * rowSpacing / view.scale;
         let visibleLeft = left;
         while (visibleLeft < right && !ctx.isPointInPath(region.path, visibleLeft, mapY)) visibleLeft += 3;
@@ -241,6 +241,34 @@
           speed: cityLayer ? 18 : (20 + index % 4 * 3.5) * 0.9,
         };
       });
+
+      if (layer !== 'villages') {
+        const target = pointer ?? { x: (left + right) / 2, y: (top + bottom) / 2 };
+        positionRegionalCenter(rows, regionalCenters[region.id], target);
+      }
+      return rows;
+    }
+
+    function positionRegionalCenter(rows, name, target) {
+      const targetX = view.x + target.x * view.scale;
+      const targetY = view.y + target.y * view.scale;
+      const { width } = rows[0].labels.find(label => label.name === name);
+      const halfWidth = width / 2;
+      let best;
+
+      for (const row of rows) {
+        const min = row.visibleLeft + halfWidth;
+        const max = row.visibleRight - halfWidth;
+        const x = min <= max ? Math.max(min, Math.min(targetX, max)) : (min + max) / 2;
+        const clippedWidth = Math.max(0, min - max);
+        const distance = Math.hypot(x - targetX, row.y - targetY) + clippedWidth * 2;
+        if (!best || distance < best.distance) best = { row, x, distance };
+      }
+
+      const { row, x } = best;
+      const label = row.labels.find(label => label.name === name);
+      const start = x - halfWidth - row.left - label.x;
+      row.phase = (start % row.length + row.length) % row.length;
     }
 
     function prepareMovement(region, movement) {
@@ -248,7 +276,7 @@
         movement.rows = buildRows(region, 'villages');
         movement.cityRows = buildRows(region, 'cities');
       } else {
-        movement.rows = buildRows(region);
+        movement.rows = buildRows(region, undefined, movement.pointer);
       }
     }
 
