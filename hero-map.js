@@ -116,7 +116,7 @@
       const baseRowCount = Math.max(7, Math.min(10, Math.round(height / 18)));
       const baseRowHeight = height / (baseRowCount + 1);
       const cityFontSize = Math.min(height / baseRowCount, 21) * 0.813;
-      return { baseRowCount, baseRowHeight, cityFontSize };
+      return { baseRowHeight, cityFontSize };
     }
 
     function measureLabels(places, cityFontSize, sizeScale = 1) {
@@ -153,23 +153,12 @@
       };
     }
 
-    function buildRows(region, layer) {
+    function buildRows(region) {
       const { left, right, top, bottom } = region.bounds;
       const height = (bottom - top) * view.scale;
-      const { baseRowCount, baseRowHeight, cityFontSize } = baseTypography(height);
-      const places = settlementsByRegion[region.id].filter(place => !layer || Boolean(place.isVillage) === (layer === 'villages'));
-      const { labels: measuredPlaces, inkHeight } = measureLabels(places, posterTypography?.cityFontSize ?? cityFontSize, posterFontScale);
-      const gap = Math.max(0, baseRowHeight - inkHeight);
-      let rowSpacing = baseRowHeight - gap * (1 - 0.75 ** 3);
-      let count = Math.max(baseRowCount + 1, 1 + Math.floor((height - inkHeight) / rowSpacing));
-      if (posterTypography) {
-        rowSpacing = posterTypography.rowSpacing;
-        count = Math.max(1, Math.floor(height / rowSpacing + 1e-8));
-      }
-      if (layer === 'cities') {
-        count = 4;
-        rowSpacing = height / 5;
-      }
+      const { baseRowHeight, cityFontSize, rowSpacing } = posterTypography;
+      const { labels: measuredPlaces } = measureLabels(settlementsByRegion[region.id], cityFontSize, posterFontScale);
+      const count = Math.max(1, Math.floor(height / rowSpacing + 1e-8));
       const firstRowY = top + (height - (count - 1) * rowSpacing) / (2 * view.scale);
       const groups = Array.from({ length: count }, () => []);
       measuredPlaces.forEach((place, index) => groups[index % count].push(place));
@@ -191,7 +180,7 @@
         const track = Array.from({ length: count }, (_, pass) => staggeredGroups[(index + count - pass) % count]).flat();
         const labels = track.map((place) => {
           const label = { ...place, x: length };
-          length += place.width + (posterTypography ? posterTypography.baseRowHeight * 0.3 : baseRowHeight * 0.52);
+          length += place.width + baseRowHeight * 0.3;
           return label;
         });
 
@@ -211,27 +200,18 @@
       });
     }
 
-    function prepareMovement(region, movement) {
-      if (variant === 'atlas') {
-        movement.rows = buildRows(region, 'villages');
-        movement.cityRows = buildRows(region, 'cities');
-      } else {
-        movement.rows = buildRows(region);
-      }
-    }
-
     function transformText() {
       const { x, y, scale } = view;
       ctx.transform(fontWidth / scale, 0, 0, 1 / scale, -x / scale, -y / scale);
       ctx.textBaseline = 'middle';
     }
 
-    function drawNames(path, rows, seconds, opacity, { fill = '#0c8955', focus } = {}) {
+    function drawNames(path, rows, seconds, opacity, focus) {
       if (opacity <= 0) return;
       ctx.save();
       ctx.clip(path);
       transformText();
-      ctx.fillStyle = focus ? makeSpotlight(focus) : fill;
+      ctx.fillStyle = focus ? makeSpotlight(focus) : '#0c8955';
 
       for (const row of rows) {
         const shift = (row.phase + row.speed * seconds) % row.length;
@@ -311,13 +291,10 @@
 
     function drawVariant(path, movement, elapsed, opacity) {
       const seconds = elapsed / 1000;
-      if (variant === 'atlas') {
-        drawNames(path, movement.rows, seconds * 1.28, opacity * 0.63, { fill: '#3a9d77' });
-        drawNames(path, movement.cityRows, seconds * 0.65, opacity, { fill: '#104a35' });
-      } else if (isSpotlight) {
+      if (isSpotlight) {
         const { x, y } = movement.pointer;
         const focus = { x: (view.x + x * view.scale) / fontWidth, y: view.y + y * view.scale, radius: spotlightRadius };
-        drawNames(path, movement.rows, seconds, opacity, { focus });
+        drawNames(path, movement.rows, seconds, opacity, focus);
       } else {
         drawNames(path, movement.rows, seconds, opacity);
       }
@@ -336,16 +313,6 @@
       ctx.fillStyle = '#000';
       ctx.fill(path);
       ctx.globalCompositeOperation = 'source-over';
-      if (variant === 'atlas') {
-        ctx.save();
-        ctx.shadowColor = `rgb(24 79 56 / ${opacity * 0.26})`;
-        ctx.shadowBlur = 18 * view.ratio;
-        ctx.shadowOffsetY = 4 * view.ratio;
-        ctx.fillStyle = `rgb(236 250 242 / ${opacity * 0.86})`;
-        ctx.fill(path);
-        ctx.restore();
-      }
-
       const detailOpacity = isSpotlight ? 0.38 : 0;
       const geography = 1 - smoothProgress(lift) * (1 - detailOpacity);
       if (geography > 0) {
@@ -454,9 +421,9 @@
           progress: 0,
           lift: 0,
           pointer,
+          rows: buildRows(revealed),
           startedAt: performance.now(),
         };
-        prepareMovement(revealed, movement);
         movingRegions.set(revealed, movement);
       }
 
@@ -484,10 +451,10 @@
       const padding = Math.min(width, height) * 0.035;
       const scale = Math.min((width - 2 * padding) / mapWidth, (height - 2 * padding) / mapHeight);
       view = { ratio, scale, x: (width - mapWidth * scale) / 2, y: (height - mapHeight * scale) / 2 };
-      if (variant === 'poster') posterTypography = getPosterTypography();
+      posterTypography = getPosterTypography();
       canvas.width = mapLayer.width = Math.round(width * ratio);
       canvas.height = mapLayer.height = Math.round(height * ratio);
-      for (const [region, movement] of movingRegions) prepareMovement(region, movement);
+      for (const [region, movement] of movingRegions) movement.rows = buildRows(region);
       refreshMapLayer();
       if (isContinuous || !introComplete) {
         posterScene = createPosterScene();
